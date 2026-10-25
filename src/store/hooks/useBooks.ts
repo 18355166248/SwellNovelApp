@@ -4,7 +4,7 @@
 
 import { useEffect } from 'react';
 import { forwardAbort, isAbortError } from '../../utils/abort';
-import { useAtom, useAtomValue, useSetAtom } from 'jotai';
+import { useAtom, useAtomValue, useSetAtom, useStore } from 'jotai';
 import {
   activeBooksAtom,
   booksAtom,
@@ -17,6 +17,11 @@ import {
   chaptersAtom,
   readingHistoryAtom,
   bookmarksAtom,
+  journalsAtom,
+  readerSettingsAtom,
+  searchHistoryAtom,
+  readingStatsAtom,
+  profileAppearanceAtom,
 } from '../atoms';
 import {
   togglePlainBookmark,
@@ -28,7 +33,9 @@ import {
   deleteBookChapters,
   loadBookChapters,
   saveBookChapters,
+  saveLibraryMeta,
 } from '../../utils/libraryStorage';
+import { archiveBooksBeforePurge } from '../../utils/journals';
 
 /**
  * 获取所有书籍
@@ -129,6 +136,7 @@ export const useRestoreBook = () => {
  * 这是唯一不可撤销的路径，只应由回收站的「彻底删除 / 清空」触发。
  */
 export const usePurgeBooks = () => {
+  const store = useStore();
   const setBooks = useSetAtom(booksAtom);
   const setChapters = useSetAtom(chaptersAtom);
   const setHistory = useSetAtom(readingHistoryAtom);
@@ -136,6 +144,28 @@ export const usePurgeBooks = () => {
 
   return async (bookIds: string[]) => {
     if (bookIds.length === 0) return;
+    // 正文和原书签删除前，先把摘抄及最后位置写入长期档案；保存失败时不继续清理。
+    store.set(journalsAtom, current =>
+      archiveBooksBeforePurge(
+        store.get(booksAtom),
+        current,
+        store.get(bookmarksAtom),
+        store.get(readingHistoryAtom),
+        bookIds,
+      ),
+    );
+    await saveLibraryMeta({
+      version: 1,
+      readerSettingsVersion: 2,
+      books: store.get(booksAtom),
+      readingHistory: store.get(readingHistoryAtom),
+      bookmarks: store.get(bookmarksAtom),
+      readerSettings: store.get(readerSettingsAtom),
+      searchHistory: store.get(searchHistoryAtom),
+      readingStats: store.get(readingStatsAtom),
+      profileAppearance: store.get(profileAppearanceAtom),
+      journals: store.get(journalsAtom),
+    });
     const results = await Promise.all(
       bookIds.map(async bookId => {
         try {

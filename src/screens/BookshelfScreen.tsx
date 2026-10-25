@@ -29,6 +29,10 @@ import { useAutomaticFollowCheck } from '../store/hooks/useAutomaticFollowCheck'
 import type { Book } from '../store/types/book';
 import { parseTxtChapters } from '../utils/txt';
 import { pickTxtFile } from '../utils/importBook';
+import {
+  areVisibleBooksSelected,
+  toggleVisibleBookSelection,
+} from '../utils/bookSelection';
 
 type NavigationProp = NativeStackNavigationProp<RootStackParamList>;
 
@@ -185,6 +189,11 @@ export default function BookshelfScreen() {
         )
     );
   }, [books, filter, shelfQuery]);
+  const shownBookIds = shown.map(book => book.id);
+  const allShownSelected = areVisibleBooksSelected(
+    selectedBookIds,
+    shownBookIds,
+  );
   const hasActiveShelfFilters =
     filter !== '全部' || shelfQuery.trim().length > 0;
   const filteredEmptyMessage = React.useMemo(() => {
@@ -248,15 +257,18 @@ export default function BookshelfScreen() {
         <View style={styles.headerRow}>
           <View style={styles.headerCopy}>
             <Text style={[styles.title, { color: theme.colors.text }]}>
-              {selectionMode ? `已选择 ${selectedBookIds.length} 本` : '书架'}
+              {selectionMode ? '书架管理' : '书架'}
             </Text>
             <Text
               variant="caption"
               color="textSecondary"
               style={{ marginTop: 3 }}
             >
-              共 {books.length} 本
-              {unfinishedCount > 0 ? ` · ${unfinishedCount} 本未读完` : ''}
+              {selectionMode
+                ? `已选 ${selectedBookIds.length} 本 · 当前显示 ${shown.length} 本`
+                : `共 ${books.length} 本${
+                    unfinishedCount > 0 ? ` · ${unfinishedCount} 本未读完` : ''
+                  }`}
             </Text>
           </View>
           <View style={styles.headerActions}>
@@ -264,42 +276,36 @@ export default function BookshelfScreen() {
               <>
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel="全选书籍"
+                  accessibilityLabel={
+                    allShownSelected
+                      ? '取消全选当前显示的书籍'
+                      : '全选当前显示的书籍'
+                  }
                   accessibilityState={{ disabled: shown.length === 0 }}
                   disabled={shown.length === 0}
                   hitSlop={4}
-                  onPress={() => setSelectedBookIds(shown.map(book => book.id))}
+                  onPress={() =>
+                    setSelectedBookIds(ids =>
+                      toggleVisibleBookSelection(ids, shownBookIds),
+                    )
+                  }
                   style={[
                     styles.iconBtn,
                     { backgroundColor: theme.colors.surface },
+                    shown.length === 0 && styles.disabledHeaderAction,
                     theme.shadows.sm,
                   ]}
                 >
-                  <Icon name="select-all" size={18} color={theme.colors.text} />
+                  <Icon
+                    family="feather"
+                    name={allShownSelected ? 'square' : 'check-square'}
+                    size={22}
+                    color={theme.colors.text}
+                  />
                 </Pressable>
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel="删除已选书籍"
-                  accessibilityState={{
-                    disabled: selectedBookIds.length === 0,
-                  }}
-                  disabled={selectedBookIds.length === 0}
-                  hitSlop={4}
-                  onPress={() => setPendingDeleteIds(selectedBookIds)}
-                  style={[
-                    styles.iconBtn,
-                    {
-                      backgroundColor: theme.colors.danger,
-                      opacity: selectedBookIds.length ? 1 : 0.45,
-                    },
-                    theme.shadows.sm,
-                  ]}
-                >
-                  <Icon name="delete-outline" size={18} color="#fff" />
-                </Pressable>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="取消选择"
+                  accessibilityLabel="完成书架管理"
                   hitSlop={4}
                   onPress={() => {
                     setSelectedBookIds([]);
@@ -311,13 +317,18 @@ export default function BookshelfScreen() {
                     theme.shadows.sm,
                   ]}
                 >
-                  <Icon name="close" size={18} color={theme.colors.text} />
+                  <Icon
+                    family="feather"
+                    name="check"
+                    size={24}
+                    color={theme.colors.accentDark}
+                  />
                 </Pressable>
               </>
             ) : (
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="批量删除书籍"
+                accessibilityLabel="管理书架书籍"
                 hitSlop={4}
                 onPress={() => setSelectionMode(true)}
                 style={[
@@ -327,8 +338,9 @@ export default function BookshelfScreen() {
                 ]}
               >
                 <Icon
-                  name="delete-outline"
-                  size={18}
+                  family="feather"
+                  name="edit"
+                  size={21}
                   color={theme.colors.text}
                 />
               </Pressable>
@@ -351,7 +363,12 @@ export default function BookshelfScreen() {
                   theme.shadows.sm,
                 ]}
               >
-                <Icon name="search" size={18} color={theme.colors.text} />
+                <Icon
+                  family="feather"
+                  name="search"
+                  size={18}
+                  color={theme.colors.text}
+                />
               </Pressable>
             ) : null}
             {!selectionMode ? (
@@ -369,7 +386,8 @@ export default function BookshelfScreen() {
                 ]}
               >
                 <Icon
-                  name={gridView ? 'view-list' : 'grid-view'}
+                  family="feather"
+                  name={gridView ? 'list' : 'grid'}
                   size={18}
                   color={theme.colors.text}
                 />
@@ -377,6 +395,35 @@ export default function BookshelfScreen() {
             ) : null}
           </View>
         </View>
+
+        {!selectionMode && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="打开阅读手记，按书和年份回顾"
+            onPress={() => navigation.navigate('JournalHome')}
+            style={[
+              styles.journalEntry,
+              { borderBottomColor: theme.colors.border },
+            ]}
+          >
+            <Icon
+              family="feather"
+              name="edit-3"
+              size={18}
+              color={theme.colors.accentDark}
+            />
+            <Text style={styles.journalEntryTitle}>阅读手记</Text>
+            <Text color="textSecondary" style={styles.journalEntryDescription}>
+              按书和年份回顾
+            </Text>
+            <Icon
+              family="feather"
+              name="chevron-right"
+              size={18}
+              color={theme.colors.textSecondary}
+            />
+          </Pressable>
+        )}
 
         {shelfSearchOpen ? (
           <View
@@ -725,19 +772,20 @@ export default function BookshelfScreen() {
                           backgroundColor: selectedBookIds.includes(b.id)
                             ? theme.colors.accentDark
                             : theme.colors.surface,
-                          borderColor: theme.colors.border,
+                          borderColor: selectedBookIds.includes(b.id)
+                            ? theme.colors.accentDark
+                            : theme.colors.textSecondary,
                         },
                       ]}
                     >
-                      <Icon
-                        name={selectedBookIds.includes(b.id) ? 'check' : 'add'}
-                        size={15}
-                        color={
-                          selectedBookIds.includes(b.id)
-                            ? '#fff'
-                            : theme.colors.textSecondary
-                        }
-                      />
+                      {selectedBookIds.includes(b.id) && (
+                        <Icon
+                          family="feather"
+                          name="check"
+                          size={15}
+                          color="#fff"
+                        />
+                      )}
                     </View>
                   ) : null}
                 </Pressable>
@@ -825,10 +873,9 @@ export default function BookshelfScreen() {
                 </View>
                 {selectionMode ? (
                   <Icon
+                    family="feather"
                     name={
-                      selectedBookIds.includes(b.id)
-                        ? 'check-circle'
-                        : 'radio-button-unchecked'
+                      selectedBookIds.includes(b.id) ? 'check-circle' : 'circle'
                     }
                     size={21}
                     color={
@@ -880,6 +927,44 @@ export default function BookshelfScreen() {
           </View>
         )}
       </ScrollView>
+      {selectionMode && (
+        <View
+          style={[
+            styles.selectionActionBar,
+            {
+              backgroundColor: theme.colors.background,
+              borderTopColor: theme.colors.border,
+            },
+          ]}
+        >
+          <View style={styles.selectionSummary}>
+            <Text style={styles.selectionCount}>
+              已选 {selectedBookIds.length} 本
+            </Text>
+            <Text color="textSecondary" style={styles.selectionHint}>
+              {selectedBookIds.length
+                ? '移到回收站后可还原'
+                : '点选要管理的书籍'}
+            </Text>
+          </View>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`将已选的 ${selectedBookIds.length} 本书移到回收站`}
+            accessibilityState={{ disabled: selectedBookIds.length === 0 }}
+            disabled={selectedBookIds.length === 0}
+            onPress={() => setPendingDeleteIds([...selectedBookIds])}
+            style={[
+              styles.selectionDeleteButton,
+              {
+                backgroundColor: theme.colors.danger,
+                opacity: selectedBookIds.length ? 1 : 0.45,
+              },
+            ]}
+          >
+            <Icon family="feather" name="trash-2" size={22} color="#fff" />
+          </Pressable>
+        </View>
+      )}
       {importState.active && (
         <View style={styles.importOverlay}>
           <View
@@ -916,7 +1001,7 @@ export default function BookshelfScreen() {
             ]}
           >
             <Text style={[styles.deleteTitle, { color: theme.colors.text }]}>
-              移到回收站
+              移到回收站？
             </Text>
             <Text
               style={[
@@ -924,8 +1009,8 @@ export default function BookshelfScreen() {
                 { color: theme.colors.textSecondary },
               ]}
             >
-              {pendingDeleteIds.length}{' '}
-              本书将移出书架。章节缓存、阅读进度与书签都会保留， 可在「我的 -
+              已选的 {pendingDeleteIds.length}{' '}
+              本书将移出书架。章节缓存、阅读进度与书签都会保留，可在「我的 -
               回收站」还原。
             </Text>
             <View style={styles.deleteActions}>
@@ -938,7 +1023,12 @@ export default function BookshelfScreen() {
                 ]}
                 onPress={() => setPendingDeleteIds(null)}
               >
-                <Text style={{ color: theme.colors.text }}>取消</Text>
+                <Icon
+                  family="feather"
+                  name="x"
+                  size={23}
+                  color={theme.colors.text}
+                />
               </Pressable>
               <Pressable
                 accessibilityRole="button"
@@ -954,7 +1044,7 @@ export default function BookshelfScreen() {
                   setSelectionMode(false);
                 }}
               >
-                <Text style={styles.deleteConfirmText}>移到回收站</Text>
+                <Icon family="feather" name="trash-2" size={22} color="#fff" />
               </Pressable>
             </View>
           </View>
@@ -977,6 +1067,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 12,
   },
   headerCopy: { flex: 1, minWidth: 0 },
   title: {
@@ -986,7 +1077,19 @@ const styles = StyleSheet.create({
     fontWeight: Platform.select({ ios: '700', android: 'bold' }),
     letterSpacing: 0.5,
   },
-  headerActions: { flexDirection: 'row', gap: 8 },
+  headerActions: { flexDirection: 'row', flexShrink: 0, gap: 8 },
+  journalEntry: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 9,
+    minHeight: 44,
+    marginHorizontal: 20,
+    marginTop: 8,
+    paddingVertical: 8,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  journalEntryTitle: { fontSize: 14, fontWeight: '600' },
+  journalEntryDescription: { flex: 1, minWidth: 0, fontSize: 12 },
   shelfSearch: {
     alignItems: 'center',
     borderRadius: 10,
@@ -1011,6 +1114,25 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  disabledHeaderAction: { opacity: 0.45 },
+  selectionActionBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 16,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 20,
+    paddingVertical: 12,
+  },
+  selectionSummary: { flex: 1, minWidth: 0 },
+  selectionCount: { fontSize: 15, fontWeight: '600' },
+  selectionHint: { fontSize: 12, marginTop: 2 },
+  selectionDeleteButton: {
+    width: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: 48,
+    borderRadius: 12,
   },
   filterRow: { marginTop: 14, paddingHorizontal: 20 },
   clearFiltersButton: {
@@ -1247,11 +1369,11 @@ const styles = StyleSheet.create({
   deleteActions: { flexDirection: 'row', gap: 10, marginTop: 20 },
   deleteButton: {
     alignItems: 'center',
+    justifyContent: 'center',
     borderRadius: 6,
     borderWidth: 1,
     flex: 1,
     minHeight: 44,
     paddingVertical: 10,
   },
-  deleteConfirmText: { color: '#fff', fontWeight: '600' },
 });

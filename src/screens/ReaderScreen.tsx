@@ -7,6 +7,8 @@ import { usePreserveReadingPosition } from '../store/hooks/useOpenChapter';
 import { useScreenTaskSignal } from '../store/hooks/useScreenTaskSignal';
 import { forwardAbort, isAbortError } from '../utils/abort';
 import React from 'react';
+import { useAtomValue } from 'jotai';
+import { journalsAtom } from '../store/atoms';
 import {
   View,
   Text,
@@ -428,6 +430,7 @@ export default function ReaderScreen() {
   const { trackReadingPosition } = useWebDavAutoBackup();
 
   const books = useAllBooks();
+  const journals = useAtomValue(journalsAtom);
   const book = books.find(b => b.id === bookId);
   const isOnline = !!book?.source;
   const selectBook = useSelectBook();
@@ -1259,8 +1262,9 @@ export default function ReaderScreen() {
     chapterTextLength > 0;
   React.useEffect(() => {
     if (!readingTimeEligible) return;
-    return startReadingSession(ms => addReadingTimeRef.current(ms));
-  }, [readingTimeEligible]);
+    // 会话绑定打开时的书，切书后的尾段仍计入原书，不能归给下一本。
+    return startReadingSession(ms => addReadingTimeRef.current(ms, bookId));
+  }, [readingTimeEligible, bookId]);
   // 滚动容器在换章、改字号后也会重建；旧测量与迟到滚动不能改写新会话的续读位置。
   activeScrollSessionRef.current =
     settings.pageMode === 'scroll' && status === 'ready' && chapterContentReady
@@ -4573,6 +4577,34 @@ export default function ReaderScreen() {
                   },
                 )}
               </View>
+              {drawerTab === 'notes' && (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="写整本书的随记"
+                  onPress={() => {
+                    setDrawerOpen(false);
+                    navigation.navigate('JournalEdit', {
+                      journalId:
+                        journals.find(item =>
+                          item.linkedBookIds.includes(bookId),
+                        )?.id ?? `book:${bookId}`,
+                      bookId,
+                      noteId: 'new',
+                    });
+                  }}
+                  style={{ marginTop: 12, paddingVertical: 10 }}
+                >
+                  <Text
+                    style={{
+                      color: NOVEL_ACCENT,
+                      fontSize: 13,
+                      fontWeight: '600',
+                    }}
+                  >
+                    ＋ 写整本书的随记
+                  </Text>
+                </Pressable>
+              )}
               {(drawerTab === 'toc' || drawerTab === 'search') && (
                 <View style={{ flexDirection: 'row', gap: 8, marginTop: 12 }}>
                   <View

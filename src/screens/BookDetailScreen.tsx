@@ -1,5 +1,5 @@
 import { useAtomValue } from 'jotai';
-import { readingHistoryAtom } from '../store/atoms';
+import { readingHistoryAtom, journalsAtom } from '../store/atoms';
 import { displayReadingRecords } from '../utils/readingRecords';
 import { ReadingRecordsModal } from '../components/ReadingRecordsList';
 import { forwardAbort, isAbortError } from '../utils/abort';
@@ -88,6 +88,7 @@ export default function BookDetailScreen() {
   const [catalogOpen, setCatalogOpen] = React.useState(false);
   const [recordsOpen, setRecordsOpen] = React.useState(false);
   const histories = useAtomValue(readingHistoryAtom);
+  const journals = useAtomValue(journalsAtom);
   const [moreOpen, setMoreOpen] = React.useState(false);
   const [headerCollapsed, setHeaderCollapsed] = React.useState(false);
   const [heroHeight, setHeroHeight] = React.useState(0);
@@ -744,6 +745,41 @@ export default function BookDetailScreen() {
                 style={[styles.entrySubtitle, { color: palette.secondary }]}
               >
                 最近位置与目录跳转前的位置
+              </Text>
+            </View>
+            <Icon
+              family="feather"
+              name="chevron-right"
+              size={16}
+              color={palette.secondary}
+            />
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`查看${book.title}的阅读手记`}
+            onPress={() =>
+              navigation.navigate('JournalDetail', {
+                journalId:
+                  journals.find(item => item.linkedBookIds.includes(book.id))
+                    ?.id ?? `book:${book.id}`,
+              })
+            }
+            style={[styles.latest, { borderTopColor: palette.line }]}
+          >
+            <Icon
+              family="feather"
+              name="edit-3"
+              size={18}
+              color={palette.accent}
+            />
+            <View style={styles.entryCopy}>
+              <Text style={[styles.entryTitle, { color: palette.ink }]}>
+                我的手记
+              </Text>
+              <Text
+                style={[styles.entrySubtitle, { color: palette.secondary }]}
+              >
+                读后感、随记与阅读历程
               </Text>
             </View>
             <Icon

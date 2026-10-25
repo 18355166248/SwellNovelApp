@@ -10,6 +10,7 @@ import {
   profileAppearanceAtom,
   searchHistoryAtom,
   selectedBookIdAtom,
+  journalsAtom,
 } from '../../store/atoms';
 import {
   loadBookChapters,
@@ -35,6 +36,7 @@ export function useLibraryBackup() {
   const searchHistory = useAtomValue(searchHistoryAtom);
   const readingStats = useAtomValue(readingStatsAtom);
   const profileAppearance = useAtomValue(profileAppearanceAtom);
+  const journals = useAtomValue(journalsAtom);
   const setBooks = useSetAtom(booksAtom);
   const setChapters = useSetAtom(chaptersAtom);
   const setHistory = useSetAtom(readingHistoryAtom);
@@ -43,6 +45,7 @@ export function useLibraryBackup() {
   const setSearchHistory = useSetAtom(searchHistoryAtom);
   const setReadingStats = useSetAtom(readingStatsAtom);
   const setProfileAppearance = useSetAtom(profileAppearanceAtom);
+  const setJournals = useSetAtom(journalsAtom);
   const setSelectedBookId = useSetAtom(selectedBookIdAtom);
 
   const createBackupArchive = async () => {
@@ -66,6 +69,7 @@ export function useLibraryBackup() {
         searchHistory,
         readingStats,
         profileAppearance,
+        journals,
       },
       chapters,
       createdAt,
@@ -93,7 +97,18 @@ export function useLibraryBackup() {
   };
 
   const restoreBackup = async (backup: RestoredLibraryBackup) => {
-    await replaceLibraryFromBackup(backup.meta, backup.chapters);
+    // 旧备份尚无 journals 字段；恢复旧书库时保留本机手记，并去掉失效的书架关联。
+    const restoredIds = new Set(backup.meta.books.map(book => book.id));
+    const restoredJournals =
+      backup.meta.journals ??
+      journals.map(journal => ({
+        ...journal,
+        linkedBookIds: journal.linkedBookIds.filter(id => restoredIds.has(id)),
+      }));
+    await replaceLibraryFromBackup(
+      { ...backup.meta, journals: restoredJournals },
+      backup.chapters,
+    );
     setBooks(backup.meta.books);
     setChapters({});
     setHistory(backup.meta.readingHistory ?? {});
@@ -105,6 +120,7 @@ export function useLibraryBackup() {
     setProfileAppearance(
       normalizeProfileAppearance(backup.meta.profileAppearance),
     );
+    setJournals(restoredJournals);
     setSelectedBookId(null);
   };
 

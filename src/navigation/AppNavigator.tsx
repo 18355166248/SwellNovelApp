@@ -32,6 +32,10 @@ const screens = {
   CacheManagement: () => require('../screens/CacheManagementScreen').default,
   RecycleBin: () => require('../screens/RecycleBinScreen').default,
   ReadingStats: () => require('../screens/ReadingStatsScreen').default,
+  JournalHome: () => require('../screens/JournalHomeScreen').default,
+  JournalDetail: () => require('../screens/JournalDetailScreen').default,
+  JournalEdit: () => require('../screens/JournalEditScreen').default,
+  JournalImport: () => require('../screens/JournalImportScreen').default,
   Settings: () => require('../screens/MeScreen').SettingsScreen,
   WebDavBackup: () => require('../screens/MeScreen').WebDavBackupScreen,
 };
@@ -60,6 +64,10 @@ const linking: LinkingOptions<RootStackParamList> = {
       CacheManagement: 'settings/cache',
       RecycleBin: 'settings/recycle-bin',
       ReadingStats: 'me/reading-stats',
+      JournalHome: 'me/journals',
+      JournalEdit: 'me/journals/edit',
+      JournalImport: 'me/journals/import',
+      JournalDetail: 'me/journals/:journalId',
       BookDetail: 'book/:bookId',
       Reader: 'read/:bookId',
       InAppBrowser: 'browser',
@@ -138,7 +146,12 @@ function MainTabs({ navigation }: MainTabsProps) {
           options={{
             tabBarLabel: '书架',
             tabBarIcon: ({ color, size }) => (
-              <Icon name="menu-book" color={color as string} size={size} />
+              <Icon
+                family="feather"
+                name="book-open"
+                color={color as string}
+                size={size}
+              />
             ),
           }}
         />
@@ -148,7 +161,12 @@ function MainTabs({ navigation }: MainTabsProps) {
           options={{
             tabBarLabel: '发现',
             tabBarIcon: ({ color, size }) => (
-              <Icon name="explore" color={color as string} size={size} />
+              <Icon
+                family="feather"
+                name="compass"
+                color={color as string}
+                size={size}
+              />
             ),
           }}
         />
@@ -158,7 +176,12 @@ function MainTabs({ navigation }: MainTabsProps) {
           options={{
             tabBarLabel: '搜书',
             tabBarIcon: ({ color, size }) => (
-              <Icon name="search" color={color as string} size={size} />
+              <Icon
+                family="feather"
+                name="search"
+                color={color as string}
+                size={size}
+              />
             ),
           }}
         />
@@ -168,7 +191,12 @@ function MainTabs({ navigation }: MainTabsProps) {
           options={{
             tabBarLabel: '我的',
             tabBarIcon: ({ color, size }) => (
-              <Icon name="person-outline" color={color as string} size={size} />
+              <Icon
+                family="feather"
+                name="user"
+                color={color as string}
+                size={size}
+              />
             ),
           }}
         />
@@ -231,6 +259,16 @@ export default function AppNavigator() {
           <Stack.Screen
             name="ReadingStats"
             getComponent={screens.ReadingStats}
+          />
+          <Stack.Screen name="JournalHome" getComponent={screens.JournalHome} />
+          <Stack.Screen
+            name="JournalDetail"
+            getComponent={screens.JournalDetail}
+          />
+          <Stack.Screen name="JournalEdit" getComponent={screens.JournalEdit} />
+          <Stack.Screen
+            name="JournalImport"
+            getComponent={screens.JournalImport}
           />
         </Stack.Navigator>
       </NavigationContainer>

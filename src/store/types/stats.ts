@@ -9,6 +9,8 @@ import { readerGrowthMinutes } from '../../utils/readerLevel';
 
 export interface ReadingStats {
   secondsByDate: Record<string, number>;
+  /** 接入手记后的逐书阅读天数；旧数据缺少 bookId，不做回填。 */
+  secondsByBookAndDate?: Record<string, Record<string, number>>;
   dailyGoalMinutes?: number;
 }
 

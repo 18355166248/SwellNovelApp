@@ -12,6 +12,7 @@ import { throwIfAborted } from './abort';
 import { Book, Bookmark, Chapter, ReadingHistory } from '../store/types/book';
 import { ReaderSettings } from '../store/types/reader';
 import { ReadingStats, emptyReadingStats } from '../store/types/stats';
+import type { BookJournal } from '../store/types/journal';
 import {
   normalizeProfileAppearance,
   ProfileAppearance,
@@ -28,6 +29,7 @@ export interface LibrarySnapshot {
   searchHistory?: string[];
   readingStats?: ReadingStats;
   profileAppearance?: ProfileAppearance;
+  journals?: BookJournal[];
 }
 
 /** 轻量元数据：书籍、阅读进度、书签、阅读设置、阅读统计。 */
@@ -41,6 +43,7 @@ export interface LibraryMeta {
   searchHistory?: string[];
   readingStats?: ReadingStats;
   profileAppearance?: ProfileAppearance;
+  journals?: BookJournal[];
 }
 
 const LEGACY_STATE_KEY = 'swell-novel-library-state-v1';
@@ -139,6 +142,7 @@ const metaToSnapshot = (meta: Partial<LibraryMeta>): LibrarySnapshot => ({
   searchHistory: meta.searchHistory ?? [],
   readingStats: meta.readingStats ?? emptyReadingStats,
   profileAppearance: normalizeProfileAppearance(meta.profileAppearance),
+  journals: Array.isArray(meta.journals) ? meta.journals : [],
 });
 
 // 把整库章节 Map 拆存为按书条目（用于迁移旧的单文件正文）。
@@ -196,6 +200,7 @@ export const loadLibrarySnapshot =
       searchHistory: legacy.searchHistory ?? [],
       readingStats: legacy.readingStats,
       profileAppearance: normalizeProfileAppearance(legacy.profileAppearance),
+      journals: legacy.journals ?? [],
     };
     await saveLibraryMeta(meta);
     window.localStorage.removeItem(LEGACY_STATE_KEY);

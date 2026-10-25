@@ -42,3 +42,6 @@ export { readingStatsAtom } from './statsAtoms';
 
 // 本地身份装扮
 export { profileAppearanceAtom } from './profileAtoms';
+
+// 私人阅读手记
+export { journalsAtom } from './journalAtoms';

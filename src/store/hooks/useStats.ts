@@ -14,18 +14,32 @@ import {
  */
 export const useAddReadingTime = () => {
   const setStats = useSetAtom(readingStatsAtom);
-  return (ms: number) => {
+  return (ms: number, bookId?: string) => {
     if (!(ms > 0)) return;
     const seconds = Math.round(ms / 1000);
     if (seconds <= 0) return;
     const key = dateKey();
-    setStats(prev => ({
-      ...prev,
-      secondsByDate: {
-        ...prev.secondsByDate,
-        [key]: (prev.secondsByDate[key] ?? 0) + seconds,
-      },
-    }));
+    setStats(prev => {
+      const byBook = prev.secondsByBookAndDate ?? {};
+      const forBook = bookId ? byBook[bookId] ?? {} : undefined;
+      // 全局时长与逐书时长同一次结算，避免换页时只更新其中一份。
+      return {
+        ...prev,
+        secondsByDate: {
+          ...prev.secondsByDate,
+          [key]: (prev.secondsByDate[key] ?? 0) + seconds,
+        },
+        secondsByBookAndDate: bookId
+          ? {
+              ...byBook,
+              [bookId]: {
+                ...forBook,
+                [key]: (forBook?.[key] ?? 0) + seconds,
+              },
+            }
+          : byBook,
+      };
+    });
   };
 };
 

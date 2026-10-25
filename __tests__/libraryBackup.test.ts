@@ -57,6 +57,19 @@ const meta: LibraryMeta = {
   },
   searchHistory: ['测试小说'],
   readingStats: { secondsByDate: { '2026-07-10': 120 } },
+  journals: [
+    {
+      id: 'journal-1',
+      title: '测试小说',
+      linkedBookIds: ['book-1'],
+      state: 'finished',
+      review: '读后感原文',
+      notes: [],
+      events: [{ id: 'event-1', kind: 'finished', date: '2026-07-10' }],
+      createdAt: 1,
+      updatedAt: 2,
+    },
+  ],
   profileAppearance: { avatarId: 'moon', frameId: 'bookplate' },
 };
 

@@ -1,5 +1,11 @@
 import React from 'react';
-import { Text as RNText, TextStyle, StyleProp, Platform } from 'react-native';
+import {
+  Text as RNText,
+  TextStyle,
+  StyleProp,
+  Platform,
+  StyleSheet,
+} from 'react-native';
 import { useTheme } from '../theme/ThemeContext';
 
 interface TextProps {
@@ -81,9 +87,22 @@ export const Text: React.FC<TextProps> = ({
     }
   };
 
+  const variantStyle = getVariantStyle();
+  const customStyle = StyleSheet.flatten(style);
+  const fontSize = customStyle?.fontSize ?? variantStyle.fontSize;
+  const lineHeight = customStyle?.lineHeight ?? variantStyle.lineHeight;
+  // 页面覆盖字号时，默认行高仍是原字号的值；给中英文标题留足字形高度以免裁切。
+  const safeLineHeight =
+    typeof customStyle?.fontSize === 'number' &&
+    typeof fontSize === 'number' &&
+    typeof lineHeight === 'number' &&
+    lineHeight < Math.ceil(fontSize * 1.3)
+      ? { lineHeight: Math.ceil(fontSize * 1.3) }
+      : undefined;
+
   return (
     <RNText
-      style={[getVariantStyle(), getColorStyle(), style]}
+      style={[variantStyle, getColorStyle(), style, safeLineHeight]}
       numberOfLines={numberOfLines}
       maxFontSizeMultiplier={maxFontSizeMultiplier}
     >

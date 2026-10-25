@@ -44,7 +44,10 @@ import {
   saveWebDavCredentials,
 } from '../services/webdav/credentials';
 import { confirmAction } from '../utils/confirm';
-import { bookFinishedInYear, isBookFinished } from '../utils/bookCompletion';
+import { bookFinishedInYear } from '../utils/bookCompletion';
+import { useAtomValue } from 'jotai';
+import { journalsAtom } from '../store/atoms';
+import { journalEntries } from '../utils/journals';
 
 type NavigationProp = NativeStackNavigationProp<RootStackParamList>;
 
@@ -58,6 +61,7 @@ export default function MeScreen({
   const { theme, themeMode, setThemeMode } = useTheme();
   const navigation = useNavigation<NavigationProp>();
   const books = useAllBooks();
+  const journals = useAtomValue(journalsAtom);
   const deletedBooks = useDeletedBooks();
   const readerSettings = useReaderSettings();
   const setFullscreenPref = useSetFullscreenPref();
@@ -67,14 +71,25 @@ export default function MeScreen({
     setFullscreen(next);
   };
 
-  const finished = books.filter(isBookFinished).length;
+  const journalList = journalEntries(books, journals);
+  const finished = journalList.filter(item => item.state === 'finished').length;
   const imported = books.filter(b => b.fileFormat === 'txt').length;
   const stats = useReadingStats();
   const setDailyReadingGoal = useSetDailyReadingGoal();
   const currentYear = new Date().getFullYear();
-  const finishedThisYear = books.filter(book =>
-    bookFinishedInYear(book, currentYear),
-  ).length;
+  const finishedThisYear = journalList.filter(item => {
+    if (item.state !== 'finished') return false;
+    const events =
+      item.journal?.events.filter(event => event.kind === 'finished') ?? [];
+    if (events.length)
+      return events.some(event => event.date.startsWith(String(currentYear)));
+    // 旧书库只能以本地书的既有完成时间兼容；连载书的 100% 不是完结。
+    return (
+      !!item.book &&
+      !item.book.source &&
+      bookFinishedInYear(item.book, currentYear)
+    );
+  }).length;
   const weekChartMax = Math.max(
     stats.dailyGoalMinutes,
     ...stats.week.map(day => day.minutes),
@@ -519,6 +534,43 @@ export default function MeScreen({
             ))}
           </View>
         </View>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="打开阅读手记"
+          onPress={() => navigation.navigate('JournalHome')}
+          style={[
+            styles.settingsEntry,
+            { backgroundColor: theme.colors.surface, marginBottom: 14 },
+            theme.shadows.sm,
+          ]}
+        >
+          <View style={styles.settingIcon}>
+            <Icon
+              family="feather"
+              name="edit-3"
+              size={20}
+              color={theme.colors.accentDark}
+            />
+          </View>
+          <View style={styles.settingInfo}>
+            <Text style={[styles.settingTitle, { color: theme.colors.text }]}>
+              阅读手记
+            </Text>
+            <Text
+              style={[
+                styles.settingDesc,
+                { color: theme.colors.textSecondary },
+              ]}
+            >
+              按书或年份回顾，记录读后感与旧书
+            </Text>
+          </View>
+          <Icon
+            name="chevron-right"
+            size={20}
+            color={theme.colors.textSecondary}
+          />
+        </Pressable>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="打开设置"

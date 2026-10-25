@@ -21,6 +21,7 @@ import {
   readingStatsAtom,
   profileAppearanceAtom,
   searchHistoryAtom,
+  journalsAtom,
 } from './atoms';
 import { loadLibrarySnapshot, saveLibraryMeta } from '../utils/libraryStorage';
 
@@ -38,6 +39,7 @@ export function LibraryPersistence() {
   const [profileAppearance, setProfileAppearance] = useAtom(
     profileAppearanceAtom,
   );
+  const [journals, setJournals] = useAtom(journalsAtom);
   const setLibraryHydrated = useAtom(libraryHydratedAtom)[1];
   const hydrationAttempt = useAtom(libraryHydrationAttemptReadAtom)[0];
   const setHydrationError = useAtom(libraryHydrationErrorAtom)[1];
@@ -62,6 +64,7 @@ export function LibraryPersistence() {
       searchHistory: store.get(searchHistoryAtom),
       readingStats: store.get(readingStatsAtom),
       profileAppearance: store.get(profileAppearanceAtom),
+      journals: store.get(journalsAtom),
     }).catch(error => {
       console.warn('[LibraryPersistence] save meta failed', error);
     });
@@ -96,6 +99,7 @@ export function LibraryPersistence() {
           if (snapshot.profileAppearance) {
             setProfileAppearance(snapshot.profileAppearance);
           }
+          setJournals(snapshot.journals ?? []);
         }
         // snapshot=null 是合法的首次安装，也应开放空书架并允许后续保存。
         hydratedRef.current = true;
@@ -128,6 +132,7 @@ export function LibraryPersistence() {
     setReadingStats,
     setProfileAppearance,
     setSearchHistory,
+    setJournals,
   ]);
 
   React.useEffect(() => {
@@ -158,6 +163,7 @@ export function LibraryPersistence() {
       store.sub(searchHistoryAtom, flushIfHidden),
       store.sub(readingStatsAtom, flushIfHidden),
       store.sub(profileAppearanceAtom, flushIfHidden),
+      store.sub(journalsAtom, flushIfHidden),
     ];
     if (isWeb) {
       document.addEventListener('visibilitychange', onVisibilityChange);
@@ -206,6 +212,7 @@ export function LibraryPersistence() {
     readingStats,
     profileAppearance,
     searchHistory,
+    journals,
   ]);
 
   return null;

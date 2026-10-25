@@ -17,4 +17,8 @@ export type RootStackParamList = {
   CacheManagement: undefined;
   RecycleBin: undefined;
   ReadingStats: undefined;
+  JournalHome: undefined;
+  JournalDetail: { journalId: string };
+  JournalEdit: { journalId?: string; bookId?: string; noteId?: string };
+  JournalImport: undefined;
 };

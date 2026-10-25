@@ -16,3 +16,4 @@ export * from './types/book';
 export * from './types/reader';
 export * from './types/settings';
 export * from './types/profile';
+export * from './types/journal';
