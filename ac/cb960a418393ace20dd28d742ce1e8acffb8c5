@@ -1,0 +1,29 @@
+src/store/hooks/index.ts
+  s_4fa89e57824b2b::t_ec2f66ff78c762 21
+src/screens/BookDetailScreen.tsx
+  s_4fa89e57824b2b::t_ec2f66ff78c762 33,71-75,1068,1071-1077,1080,1109,1112-1114,1126-1129,1134,1140-1142
+  s_4fa89e57824b2b::t_5d165ed04a1c61 1069-1070,1078-1079
+src/screens/CacheManagementScreen.tsx
+  s_4fa89e57824b2b::t_ec2f66ff78c762 50,107-108,111-112,115-118,120,130-134,139
+src/store/hooks/useBooks.ts
+  s_4fa89e57824b2b::t_ec2f66ff78c762 5,283,289-297,300,303,308-315,320,324-329,336,338-343,346-348
+  s_4fa89e57824b2b::t_9ad4554c28a861 349
+__tests__/CacheManagementScreen.test.tsx
+  s_4fa89e57824b2b::t_2c548e4918fb56 1-106
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.1",
+  "base_commit_sha": "accb960a418393ace20dd28d742ce1e8acffb8c5",
+  "prompts": {},
+  "sessions": {
+    "s_4fa89e57824b2b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1810c-bead-7553-a11b-e8c108ad8a57",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "lang.jiang <lang.jiang@ximalaya.com>"
+    }
+  }
+}
