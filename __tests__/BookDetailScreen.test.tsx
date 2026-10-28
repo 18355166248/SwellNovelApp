@@ -580,3 +580,81 @@ it('详情页查看记录不改续读，选择后恢复字符偏移并保留刚�
   });
   await act(() => tree.unmount());
 });
+
+jest.mock('../src/utils/libraryStorage', () => ({
+  ...jest.requireActual('../src/utils/libraryStorage'),
+  loadBookChapters: jest.fn(async () => null),
+}));
+
+it.each(['missing', 'empty', 'error'])(
+  'shows retry for %s chapters and resumes without changing saved progress',
+  async failure => {
+    const { loadBookChapters } = require('../src/utils/libraryStorage');
+    loadBookChapters.mockReset();
+    if (failure === 'error')
+      loadBookChapters.mockRejectedValueOnce(new Error('read failed'));
+    else
+      loadBookChapters.mockResolvedValueOnce(failure === 'empty' ? [] : null);
+    const chapters = [
+      {
+        id: 'c1',
+        bookId: 'catalog-test',
+        title: '第一章',
+        content: '正文',
+        order: 0,
+      },
+    ];
+    loadBookChapters.mockResolvedValueOnce(chapters);
+    mockFocused = true;
+    const store = createStore();
+    store.set(booksAtom, [
+      {
+        id: 'catalog-test',
+        title: '小说',
+        author: '作者',
+        addedAt: 1,
+        updatedAt: 1,
+        progress: 20,
+        currentChapterId: 'c1',
+      },
+    ]);
+    store.set(readingHistoryAtom, {
+      'catalog-test': {
+        bookId: 'catalog-test',
+        chapterId: 'c1',
+        position: 2,
+        updatedAt: 1,
+      },
+    });
+    const history = store.get(readingHistoryAtom);
+    let tree!: Renderer.ReactTestRenderer;
+    await act(async () => {
+      tree = Renderer.create(
+        <Provider store={store}>
+          <ThemeProvider>
+            <BookDetailScreen />
+          </ThemeProvider>
+        </Provider>,
+      );
+    });
+    const retry = tree.root.findAllByProps({
+      accessibilityLabel: '重试加载章节',
+    })[0];
+    expect(retry.props.disabled).toBe(false);
+    await act(async () => {
+      retry.props.onPress();
+    });
+    expect(loadBookChapters).toHaveBeenCalledTimes(2);
+    expect(store.get(chaptersAtom)['catalog-test']).toEqual(chapters);
+    expect(
+      tree.root.findAllByProps({ accessibilityLabel: '重试加载章节' }),
+    ).toHaveLength(0);
+    expect(
+      tree.root.findAllByProps({ accessibilityLabel: '继续阅读第 1 章' })[0]
+        .props.disabled,
+    ).toBe(false);
+    expect(store.get(readingHistoryAtom)).toBe(history);
+    expect(store.get(booksAtom)[0].progress).toBe(20);
+    await act(async () => tree.unmount());
+  },
+);

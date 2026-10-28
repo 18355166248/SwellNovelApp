@@ -47,6 +47,7 @@ export default function CacheManagementScreen() {
   const [loading, setLoading] = React.useState(true);
   const [busy, setBusy] = React.useState(false);
   const [message, setMessage] = React.useState('');
+  const cleaningRef = React.useRef(false);
   const [loadFailedCount, setLoadFailedCount] = React.useState(0);
   const [loadRevision, setLoadRevision] = React.useState(0);
 
@@ -103,15 +104,20 @@ export default function CacheManagementScreen() {
     changes: Array<{ bookId: string; chapters: Chapter[] }>,
     successMessage: string,
   ) => {
-    if (busy || changes.length === 0) return;
+    if (cleaningRef.current || changes.length === 0) return;
+    cleaningRef.current = true;
     setBusy(true);
     try {
-      // 先把每本章节文件安全落盘，再刷新内存和页面统计，避免界面显示已释放但重启后缓存仍回来。
-      await Promise.all(
+      // 等待每本书的落盘结果，只发布成功项；失败项保留原缓存，下一次清理可继续重试。
+      const results = await Promise.allSettled(
         changes.map(change => saveBookChapters(change.bookId, change.chapters)),
       );
+      const succeeded = changes.filter(
+        (_, index) => results[index].status === 'fulfilled',
+      );
+      const failed = changes.length - succeeded.length;
       const byBook = Object.fromEntries(
-        changes.map(change => [change.bookId, change.chapters]),
+        succeeded.map(change => [change.bookId, change.chapters]),
       );
       setChaptersMap(prev => ({ ...prev, ...byBook }));
       setEntries(prev =>
@@ -121,11 +127,16 @@ export default function CacheManagementScreen() {
             : entry,
         ),
       );
-      setMessage(successMessage);
+      setMessage(
+        failed > 0
+          ? `已清理 ${succeeded.length} 本，${failed} 本清理失败；失败项已保留，可再次点击清理重试`
+          : successMessage,
+      );
     } catch (error) {
       console.warn('[CacheManagement] save failed', error);
       setMessage('清理失败，请稍后重试');
     } finally {
+      cleaningRef.current = false;
       setBusy(false);
     }
   };

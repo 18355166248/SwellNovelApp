@@ -18,6 +18,7 @@ export {
   useUpdateReadingProgress,
   useSetChapters,
   useBookChapters,
+  useBookChaptersState,
   useBookSearch,
   useBookmarks,
   useToggleBookmark,

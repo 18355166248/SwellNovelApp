@@ -30,7 +30,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { RootStackParamList } from '../types/navigation';
 import {
   useAllBooks,
-  useBookChapters,
+  useBookChaptersState,
   useOpenChapter,
   useRemoveBook,
   useCacheWholeBook,
@@ -68,7 +68,11 @@ export default function BookDetailScreen() {
   const focused = useIsFocused();
   const taskSignal = useScreenTaskSignal(navigation, bookId, focused);
   useBookMetadataRepair(bookId, focused, taskSignal);
-  const chapters = useBookChapters(bookId, taskSignal);
+  const {
+    chapters,
+    error: chaptersError,
+    retry: retryChapters,
+  } = useBookChaptersState(bookId, taskSignal);
   const openChapter = useOpenChapter();
   const removeBook = useRemoveBook();
   const cacheWholeBook = useCacheWholeBook();
@@ -1061,6 +1065,19 @@ export default function BookDetailScreen() {
           },
         ]}
       >
+        {chaptersError && (
+          <View accessibilityLiveRegion="polite">
+            <Text
+              style={{
+                color: palette.secondary,
+                paddingHorizontal: 20,
+                paddingTop: 8,
+              }}
+            >
+              {chaptersError}
+            </Text>
+          </View>
+        )}
         <View style={styles.actionBar}>
           <Pressable
             accessibilityRole="button"
@@ -1089,10 +1106,12 @@ export default function BookDetailScreen() {
             </Text>
           </Pressable>
           <Pressable
-            disabled={!catalogReady}
+            disabled={!catalogReady && !chaptersError}
             accessibilityRole="button"
             accessibilityLabel={
-              catalogNeedsRepair
+              chaptersError
+                ? '重试加载章节'
+                : catalogNeedsRepair
                 ? checking
                   ? '正在修复目录'
                   : '目录需要修复'
@@ -1104,19 +1123,23 @@ export default function BookDetailScreen() {
                   : `继续阅读第 ${resumeIdx + 1} 章`
                 : '开始阅读'
             }
-            accessibilityState={{ disabled: !catalogReady }}
-            onPress={() => goReader(resumeIdx)}
+            accessibilityState={{ disabled: !catalogReady && !chaptersError }}
+            onPress={() =>
+              chaptersError ? retryChapters() : goReader(resumeIdx)
+            }
             style={[
               styles.readBtn,
               {
                 backgroundColor: '#1d3d37',
-                opacity: catalogReady ? 1 : 0.45,
+                opacity: catalogReady || chaptersError ? 1 : 0.45,
               },
             ]}
           >
             <Icon family="feather" name="book-open" size={19} color="#f6f3e9" />
             <Text style={styles.readBtnText} numberOfLines={2}>
-              {catalogNeedsRepair
+              {chaptersError
+                ? '重试加载章节'
+                : catalogNeedsRepair
                 ? checking
                   ? '正在修复目录…'
                   : '目录需修复后阅读'

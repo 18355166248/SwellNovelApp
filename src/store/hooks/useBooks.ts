@@ -2,7 +2,7 @@
  * 书籍管理相关的自定义 Hooks
  */
 
-import { useEffect } from 'react';
+import { useEffect, useState, useCallback } from 'react';
 import { forwardAbort, isAbortError } from '../../utils/abort';
 import { useAtom, useAtomValue, useSetAtom, useStore } from 'jotai';
 import {
@@ -280,42 +280,72 @@ export const useSetChapters = () => {
 /**
  * 获取书籍的章节列表；内存中没有时从磁盘按需懒加载。
  */
-export const useBookChapters = (
+export const useBookChaptersState = (
   bookId: string | null,
   signal?: AbortSignal,
 ) => {
   const [chaptersMap, setChaptersMap] = useAtom(chaptersAtom);
   const chapters = bookId ? chaptersMap[bookId] : undefined;
+  const [failure, setFailure] = useState<{
+    bookId: string;
+    message: string;
+  } | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const retry = useCallback(() => {
+    setFailure(null);
+    setAttempt(value => value + 1);
+  }, []);
 
   useEffect(() => {
-    if (!bookId || signal?.aborted || chapters) {
+    if (!bookId || signal?.aborted || chapters?.length) {
       return;
     }
+    setFailure(null);
     const controller = new AbortController();
     const unlink = forwardAbort(signal, controller);
     loadBookChapters(bookId, controller.signal)
       .then(loaded => {
-        if (controller.signal.aborted || !loaded) {
+        if (controller.signal.aborted) return;
+        // 缺失/空目录与加载中分开，保留书籍信息，让用户重试而不是永久等待。
+        if (!loaded?.length) {
+          setFailure({
+            bookId,
+            message:
+              '章节文件缺失或目录为空，请重试；若仍失败，请重新导入书籍。',
+          });
           return;
         }
         // 已被其它入口填充时不覆盖，避免竞态。
         setChaptersMap(prev =>
-          prev[bookId] ? prev : { ...prev, [bookId]: loaded },
+          prev[bookId]?.length ? prev : { ...prev, [bookId]: loaded },
         );
       })
       .catch(error => {
-        if (!isAbortError(error))
-          console.warn('[useBookChapters] load chapters failed', error);
+        if (controller.signal.aborted || isAbortError(error)) return;
+        console.warn('[useBookChapters] load chapters failed', error);
+        setFailure({
+          bookId,
+          message: '章节读取失败，请重试。原有阅读进度和书签已保留。',
+        });
       });
     return () => {
       controller.abort();
       unlink();
     };
     // 其它书的预取更新不能重启本书大文件读取，否则会反复读同一份正文。
-  }, [bookId, chapters, setChaptersMap, signal]);
+  }, [bookId, chapters, setChaptersMap, signal, attempt]);
 
-  return chapters || [];
+  return {
+    chapters: chapters || [],
+    error:
+      !chapters?.length && failure?.bookId === bookId ? failure.message : null,
+    retry,
+  };
 };
+
+/** 保留只消费章节列表的调用接口，详情页按需使用加载错误和重试能力。 */
+export const useBookChapters = (bookId: string | null, signal?: AbortSignal) =>
+  useBookChaptersState(bookId, signal).chapters;
 
 /**
  * 获取某本书的书签列表
