@@ -1,0 +1,30 @@
+src/utils/libraryStorage.ts
+  s_4fa89e57824b2b::t_6d1c47aa72e99d 59,192-193,263,299
+  s_4fa89e57824b2b::t_8cf4ecd1fefeac 51-58,60-61,65-66,132-136,138-140,157,194,206,215-218,227-230,238,244-262,264-287,289-298,300-301
+__tests__/libraryStorage.web.test.ts
+  s_4fa89e57824b2b::t_997d0559be4ad7 22
+__tests__/libraryRestore.web.test.ts
+  s_4fa89e57824b2b::t_997d0559be4ad7 1-160
+__tests__/libraryRestore.native.test.ts
+  s_4fa89e57824b2b::t_6d1c47aa72e99d 1-152,155,161,170,173,177-179,183,186-190,194,197,201
+  s_4fa89e57824b2b::t_517fe3c2d4626e 153-154,156-160,162-169,171-172,174-176,180-182,184-185,191-193,195-196,198-200
+src/utils/libraryStorage.web.ts
+  s_4fa89e57824b2b::t_997d0559be4ad7 112,124
+  s_4fa89e57824b2b::t_8cf4ecd1fefeac 49-58,173-174,192,225-228,238,242-244,248-251,262-265,274,280-307,309-317
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.1",
+  "base_commit_sha": "7ee1c623e75612ab0c29ef9e4d977d33ceae6995",
+  "prompts": {},
+  "sessions": {
+    "s_4fa89e57824b2b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1810c-bead-7553-a11b-e8c108ad8a57",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "lang.jiang <lang.jiang@ximalaya.com>"
+    }
+  }
+}
