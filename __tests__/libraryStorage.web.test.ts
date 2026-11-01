@@ -19,6 +19,7 @@ class LocalStorageStub {
 }
 
 beforeEach(() => {
+  jest.resetModules();
   (globalThis as any).window = { localStorage: new LocalStorageStub() };
 });
 

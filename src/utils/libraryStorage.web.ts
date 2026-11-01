@@ -46,6 +46,16 @@ export interface LibraryMeta {
   journals?: BookJournal[];
 }
 
+// 存储位置不属于备份业务数据；恢复时写新副本，元数据提交后才切换引用。
+type StoredLibraryMeta = LibraryMeta & {
+  chapterStorageKeys?: Record<string, string>;
+};
+let chapterStorageKeys: Record<string, string> = {};
+const chapterStorageKey = (bookId: string) =>
+  chapterStorageKeys[bookId] ?? bookId;
+let restoreInProgress = false;
+let restoreSequence = 0;
+
 const LEGACY_STATE_KEY = 'swell-novel-library-state-v1';
 const LEGACY_CHAPTERS_KEY = 'swell-novel-library-chapters-v1';
 const META_KEY = 'swell-novel-library-meta-v1';
@@ -99,6 +109,7 @@ const idbPut = (bookId: string, chapters: Chapter[]): Promise<void> =>
         tx.objectStore(CHAPTERS_STORE).put(chapters, bookId);
         tx.oncomplete = () => resolve();
         tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error ?? new Error('章节存储事务已取消'));
       }),
   );
 
@@ -110,6 +121,7 @@ const idbDelete = (bookId: string): Promise<void> =>
         tx.objectStore(CHAPTERS_STORE).delete(bookId);
         tx.oncomplete = () => resolve();
         tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error ?? new Error('章节存储事务已取消'));
       }),
   );
 
@@ -158,7 +170,8 @@ export const loadLibrarySnapshot =
   async (): Promise<LibrarySnapshot | null> => {
     const metaRaw = window.localStorage.getItem(META_KEY);
     if (metaRaw) {
-      const meta = JSON.parse(metaRaw) as Partial<LibraryMeta>;
+      const meta = JSON.parse(metaRaw) as Partial<StoredLibraryMeta>;
+      chapterStorageKeys = meta.chapterStorageKeys ?? {};
       if (meta.version !== 1) {
         return null;
       }
@@ -176,6 +189,7 @@ export const loadLibrarySnapshot =
       return metaToSnapshot(meta);
     }
 
+    chapterStorageKeys = {};
     // 迁移更早的单文件快照（books + chapters 混在一起）。
     const raw = window.localStorage.getItem(LEGACY_STATE_KEY);
     if (!raw) {
@@ -208,7 +222,10 @@ export const loadLibrarySnapshot =
   };
 
 export const saveLibraryMeta = async (meta: LibraryMeta) => {
-  window.localStorage.setItem(META_KEY, JSON.stringify(meta));
+  window.localStorage.setItem(
+    META_KEY,
+    JSON.stringify({ ...meta, chapterStorageKeys }),
+  );
 };
 
 /** 懒加载单本书的章节；无正文时返回 null。 */
@@ -218,15 +235,20 @@ export const loadBookChapters = async (
 ): Promise<Chapter[] | null> => {
   throwIfAborted(signal);
   if (hasIDB()) {
-    const chapters = await idbGet(bookId);
+    const chapters = await idbGet(chapterStorageKey(bookId));
     throwIfAborted(signal);
     return chapters;
   }
-  const raw = window.localStorage.getItem(bookChaptersKey(bookId));
+  const raw = window.localStorage.getItem(
+    bookChaptersKey(chapterStorageKey(bookId)),
+  );
   return raw ? (JSON.parse(raw) as Chapter[]) : null;
 };
 
-export const saveBookChapters = async (bookId: string, chapters: Chapter[]) => {
+export const saveBookChapters = async (bookId: string, chapters: Chapter[]) =>
+  writeChapters(chapterStorageKey(bookId), chapters);
+
+const writeChapters = async (bookId: string, chapters: Chapter[]) => {
   if (hasIDB()) {
     await idbPut(bookId, chapters);
     return;
@@ -237,7 +259,10 @@ export const saveBookChapters = async (bookId: string, chapters: Chapter[]) => {
   );
 };
 
-export const deleteBookChapters = async (bookId: string) => {
+export const deleteBookChapters = async (bookId: string) =>
+  deleteChapters(chapterStorageKey(bookId));
+
+const deleteChapters = async (bookId: string) => {
   if (hasIDB()) {
     await idbDelete(bookId);
     return;
@@ -246,28 +271,48 @@ export const deleteBookChapters = async (bookId: string) => {
 };
 
 /**
- * 将已经校验的备份写入本地存储。先写入新章节，最后切换元数据，避免中断时
- * 把当前可用书库替换成半份备份。
+ * 正文先写独立副本，元数据是唯一提交点；任何写入失败都不能覆盖正在使用的原正文。
  */
 export const replaceLibraryFromBackup = async (
   meta: LibraryMeta,
   chapters: Record<string, Chapter[]>,
 ) => {
-  const previous = await loadLibrarySnapshot();
-  await Promise.all(
-    Object.entries(chapters).map(([bookId, content]) =>
-      saveBookChapters(bookId, content),
-    ),
-  );
-  await saveLibraryMeta(meta);
-  // 元数据写入即为提交点；旧书正文只是孤立缓存，清理失败不能把已成功恢复误报为失败。
-  await Promise.all(
-    (previous?.books ?? [])
-      .filter(book => !chapters[book.id])
-      .map(book =>
-        deleteBookChapters(book.id).catch(error => {
-          console.warn('[LibraryStorage] stale chapter cleanup failed', error);
-        }),
+  if (restoreInProgress) throw new Error('备份正在恢复，请稍候');
+  restoreInProgress = true;
+  const stagedKeys: Record<string, string> = {};
+  try {
+    const previous = await loadLibrarySnapshot();
+    const oldKeys = { ...chapterStorageKeys };
+    const generation = `restore-${Date.now()}-${++restoreSequence}-${Math.random()
+      .toString(36)
+      .slice(2)}`;
+    // 串行暂存也避免失败返回后仍有其它写任务运行，清理不会与迟到写入竞争。
+    for (const book of meta.books) {
+      const key = `${generation}/${book.id}`;
+      stagedKeys[book.id] = key;
+      await writeChapters(key, chapters[book.id] ?? []);
+    }
+    const stored: StoredLibraryMeta = {
+      ...meta,
+      chapterStorageKeys: stagedKeys,
+    };
+    // localStorage 单键 setItem 成功才提交；超额等异常不会改变旧元数据。
+    window.localStorage.setItem(META_KEY, JSON.stringify(stored));
+    chapterStorageKeys = stagedKeys;
+    // 提交后清理旧副本不阻塞调用方发布新书库；清理失败也不能把已成功恢复误报为失败。
+    void Promise.all(
+      (previous?.books ?? []).map(book =>
+        deleteChapters(oldKeys[book.id] ?? book.id).catch(error =>
+          console.warn('[LibraryStorage] stale chapter cleanup failed', error),
+        ),
       ),
-  );
+    );
+  } catch (error) {
+    await Promise.all(
+      Object.values(stagedKeys).map(key => deleteChapters(key).catch(() => {})),
+    );
+    throw error;
+  } finally {
+    restoreInProgress = false;
+  }
 };

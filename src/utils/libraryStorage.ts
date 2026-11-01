@@ -48,9 +48,22 @@ export interface LibraryMeta {
   journals?: BookJournal[];
 }
 
+// 存储位置不属于备份业务数据；恢复时写新副本，元数据提交后才切换引用。
+type StoredLibraryMeta = LibraryMeta & {
+  chapterStorageKeys?: Record<string, string>;
+};
+let chapterStorageKeys: Record<string, string> = {};
+const chapterStorageKey = (bookId: string) =>
+  chapterStorageKeys[bookId] ?? bookId;
+let restoreInProgress = false;
+let restoreCommitting = false;
+let restoreSequence = 0;
+
 const DOC = RNFS.DocumentDirectoryPath;
 const LEGACY_STATE_PATH = `${DOC}/library-state-v1.json`;
 const LEGACY_CHAPTERS_PATH = `${DOC}/library-chapters-v1.json`;
+const META_PREVIOUS_PATH = `${DOC}/library-meta-before-restore.json`;
+const META_STAGED_PATH = `${DOC}/library-meta-restore-pending.json`;
 const META_PATH = `${DOC}/library-meta-v1.json`;
 const BOOK_CHAPTERS_DIR = `${DOC}/book-chapters`;
 
@@ -116,10 +129,15 @@ const migrateChaptersMap = async (map: Record<string, Chapter[]>) => {
 
 export const loadLibrarySnapshot =
   async (): Promise<LibrarySnapshot | null> => {
-    if (await RNFS.exists(META_PATH)) {
+    // 切换前旧文件先移到保留位置；若进程恰在两次移动之间退出，启动仍可恢复旧书库。
+    const metaPath = (await RNFS.exists(META_PATH))
+      ? META_PATH
+      : META_PREVIOUS_PATH;
+    if (await RNFS.exists(metaPath)) {
       const meta = JSON.parse(
-        await RNFS.readFile(META_PATH, 'utf8'),
-      ) as Partial<LibraryMeta>;
+        await RNFS.readFile(metaPath, 'utf8'),
+      ) as Partial<StoredLibraryMeta>;
+      chapterStorageKeys = meta.chapterStorageKeys ?? {};
       if (meta.version !== 1) {
         return null;
       }
@@ -136,6 +154,7 @@ export const loadLibrarySnapshot =
       return metaToSnapshot(meta);
     }
 
+    chapterStorageKeys = {};
     // 迁移更早的单文件快照（books + chapters 混在一起）。
     if (await RNFS.exists(LEGACY_STATE_PATH)) {
       const legacy = JSON.parse(
@@ -170,7 +189,9 @@ export const loadLibrarySnapshot =
   };
 
 export const saveLibraryMeta = async (meta: LibraryMeta) => {
-  const serialized = JSON.stringify(meta);
+  // 提交窗口内内存仍是旧书库，后台自动保存不能排到提交之后覆盖新引用。
+  if (restoreCommitting) throw new Error('备份正在提交，暂缓保存旧书库');
+  const serialized = JSON.stringify({ ...meta, chapterStorageKeys });
   await queueFileWrite(META_PATH, () =>
     RNFS.writeFile(META_PATH, serialized, 'utf8'),
   );
@@ -182,7 +203,7 @@ export const loadBookChapters = async (
   signal?: AbortSignal,
 ): Promise<Chapter[] | null> => {
   throwIfAborted(signal);
-  const path = bookChaptersPath(bookId);
+  const path = bookChaptersPath(chapterStorageKey(bookId));
   if (!(await RNFS.exists(path))) {
     return null;
   }
@@ -191,7 +212,10 @@ export const loadBookChapters = async (
   return readChapterFile(path, signal);
 };
 
-export const saveBookChapters = async (bookId: string, chapters: Chapter[]) => {
+export const saveBookChapters = async (bookId: string, chapters: Chapter[]) =>
+  writeChapters(chapterStorageKey(bookId), chapters);
+
+const writeChapters = async (bookId: string, chapters: Chapter[]) => {
   const path = bookChaptersPath(bookId);
   const serialized = JSON.stringify(chapters);
   await queueFileWrite(path, async () => {
@@ -200,7 +224,10 @@ export const saveBookChapters = async (bookId: string, chapters: Chapter[]) => {
   });
 };
 
-export const deleteBookChapters = async (bookId: string) => {
+export const deleteBookChapters = async (bookId: string) =>
+  deleteChapters(chapterStorageKey(bookId));
+
+const deleteChapters = async (bookId: string) => {
   const path = bookChaptersPath(bookId);
   await queueFileWrite(path, async () => {
     if (await RNFS.exists(path)) await RNFS.unlink(path);
@@ -208,28 +235,68 @@ export const deleteBookChapters = async (bookId: string) => {
 };
 
 /**
- * 将已经校验的备份写入本地存储。先写入新章节，最后切换元数据，避免中断时
- * 把当前可用书库替换成半份备份。
+ * 正文先写独立副本，元数据是唯一提交点；任何写入失败都不能覆盖正在使用的原正文。
  */
 export const replaceLibraryFromBackup = async (
   meta: LibraryMeta,
   chapters: Record<string, Chapter[]>,
 ) => {
-  const previous = await loadLibrarySnapshot();
-  await Promise.all(
-    Object.entries(chapters).map(([bookId, content]) =>
-      saveBookChapters(bookId, content),
-    ),
-  );
-  await saveLibraryMeta(meta);
-  // 元数据写入即为提交点；旧书正文只是孤立缓存，清理失败不能把已成功恢复误报为失败。
-  await Promise.all(
-    (previous?.books ?? [])
-      .filter(book => !chapters[book.id])
-      .map(book =>
-        deleteBookChapters(book.id).catch(error => {
-          console.warn('[LibraryStorage] stale chapter cleanup failed', error);
-        }),
+  if (restoreInProgress) throw new Error('备份正在恢复，请稍候');
+  restoreInProgress = true;
+  const stagedKeys: Record<string, string> = {};
+  try {
+    const previous = await loadLibrarySnapshot();
+    const oldKeys = { ...chapterStorageKeys };
+    const generation = `restore-${Date.now()}-${++restoreSequence}-${Math.random()
+      .toString(36)
+      .slice(2)}`;
+    // 串行暂存也避免失败返回后仍有其它写任务运行，清理不会与迟到写入竞争。
+    for (const book of meta.books) {
+      const key = `${generation}/${book.id}`;
+      stagedKeys[book.id] = key;
+      await writeChapters(key, chapters[book.id] ?? []);
+    }
+    const stored: StoredLibraryMeta = {
+      ...meta,
+      chapterStorageKeys: stagedKeys,
+    };
+    restoreCommitting = true;
+    await queueFileWrite(META_PATH, async () => {
+      await RNFS.writeFile(META_STAGED_PATH, JSON.stringify(stored), 'utf8');
+      if (await RNFS.exists(META_PATH)) {
+        if (await RNFS.exists(META_PREVIOUS_PATH))
+          await RNFS.unlink(META_PREVIOUS_PATH);
+        await RNFS.moveFile(META_PATH, META_PREVIOUS_PATH);
+      }
+      try {
+        await RNFS.moveFile(META_STAGED_PATH, META_PATH);
+      } catch (error) {
+        // 回退移动也失败时保留旧文件，loadLibrarySnapshot 会从保留位置读取。
+        if (await RNFS.exists(META_PREVIOUS_PATH)) {
+          await RNFS.moveFile(META_PREVIOUS_PATH, META_PATH).catch(() => {});
+        }
+        throw error;
+      }
+    });
+    chapterStorageKeys = stagedKeys;
+    // 提交后清理旧副本不阻塞调用方发布新书库；清理失败也不能把已成功恢复误报为失败。
+    void Promise.all(
+      (previous?.books ?? []).map(book =>
+        deleteChapters(oldKeys[book.id] ?? book.id).catch(error =>
+          console.warn('[LibraryStorage] stale chapter cleanup failed', error),
+        ),
       ),
-  );
+    );
+  } catch (error) {
+    await Promise.all(
+      Object.values(stagedKeys).map(key => deleteChapters(key).catch(() => {})),
+    );
+    // 临时元数据从未成为入口，清理失败也不影响旧书库的可读性。
+    if (await RNFS.exists(META_STAGED_PATH).catch(() => false))
+      await RNFS.unlink(META_STAGED_PATH).catch(() => {});
+    throw error;
+  } finally {
+    restoreCommitting = false;
+    restoreInProgress = false;
+  }
 };
