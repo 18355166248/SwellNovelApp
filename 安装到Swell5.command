@@ -94,7 +94,34 @@ if [[ "$DEVICE_LINE" != *"available"* && "$DEVICE_LINE" != *"connected"* ]]; the
   fail_with_log "Swell5 状态异常，请解锁手机并重新连接后重试。当前状态：${DEVICE_LINE}"
 fi
 
+# 清理本机缓存的同 Bundle ID 旧描述文件，强制 Xcode 向 Apple 重新签发新的 7 天免费签名，
+# 避免 Xcode 复用快到期的本地缓存描述文件。
+cleanup_cached_profiles() {
+  local profile_dirs=(
+    "${HOME}/Library/Developer/Xcode/UserData/Provisioning Profiles"
+    "${HOME}/Library/MobileDevice/Provisioning Profiles"
+  )
+  local removed=0
+  setopt local_options null_glob
+  for dir in "${profile_dirs[@]}"; do
+    [[ -d "$dir" ]] || continue
+    for profile in "$dir"/*.mobileprovision; do
+      if security cms -D -i "$profile" 2>/dev/null | grep -qF ".${BUNDLE_ID}</string>"; then
+        rm -f "$profile"
+        removed=$((removed + 1))
+      fi
+    done
+  done
+  if [[ -f "${APP_PATH}/embedded.mobileprovision" ]]; then
+    rm -f "${APP_PATH}/embedded.mobileprovision"
+  fi
+  if [[ "$removed" -gt 0 ]]; then
+    echo "   已清理 ${removed} 个旧描述文件缓存，将重新申请 7 天签名…"
+  fi
+}
+
 echo "[2/3] 增量构建 Release（首次较慢，后续会复用缓存）…"
+cleanup_cached_profiles
 if ! xcodebuild \
   -workspace ios/SwellNovalApp.xcworkspace \
   -scheme SwellNovalApp \
@@ -119,7 +146,27 @@ fi
 
 echo ""
 echo "✅ 安装成功，免费签名已续期。"
-echo "   建议下次续装：$(date -v+6d '+%Y-%m-%d %H:%M') 前"
+if [[ -f "${APP_PATH}/embedded.mobileprovision" ]]; then
+  PROFILE_DATES="$(security cms -D -i "${APP_PATH}/embedded.mobileprovision" 2>/dev/null | node -e '
+    const fs = require("fs");
+    const xml = fs.readFileSync(0, "utf8");
+    const m = xml.match(/<key>ExpirationDate<\/key>\s*<date>([^<]+)<\/date>/);
+    if (!m) process.exit(0);
+    const exp = new Date(m[1]);
+    const remind = new Date(exp.getTime() - 12 * 3600 * 1000);
+    const fmt = d => {
+      const p = n => String(n).padStart(2, "0");
+      return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+    };
+    console.log(`${fmt(exp)}|${fmt(remind)}`);
+  ' || true)"
+  if [[ -n "$PROFILE_DATES" ]]; then
+    EXP_STR="${PROFILE_DATES%%|*}"
+    REMIND_STR="${PROFILE_DATES##*|}"
+    echo "   真实到期时间：${EXP_STR}"
+    echo "   建议下次续装：${REMIND_STR} 前（到期前 12 小时）"
+  fi
+fi
 
 if xcrun devicectl device process launch \
   --device "$CORE_DEVICE_ID" \

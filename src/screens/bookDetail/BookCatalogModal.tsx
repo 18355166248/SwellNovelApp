@@ -8,6 +8,7 @@ import {
   Pressable,
   StyleSheet,
   TextInput,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -19,22 +20,47 @@ import { detailPalette } from './detailPalette';
 interface Props {
   chapters: Chapter[];
   currentIndex: number;
+  cachedChapterIds?: ReadonlySet<string>;
   onClose: () => void;
   onSelect: (index: number) => void;
 }
 
 type CatalogItem = { chapter: Chapter; index: number };
 
+const BASE_ROW_HEIGHT = 56;
+const MULTILINE_VERTICAL_CHROME = 29; // paddingVertical(14 * 2) + borderBottomWidth(1)
+const TITLE_FONT_SIZE = 14;
+const TITLE_LINE_HEIGHT = 22;
+
+export function estimateCatalogRowHeight(
+  title: string,
+  titleAvailableWidth: number,
+): number {
+  if (!title || titleAvailableWidth <= 0) {
+    return BASE_ROW_HEIGHT;
+  }
+  let textWidth = 0;
+  for (let i = 0; i < title.length; i += 1) {
+    textWidth += title.charCodeAt(i) <= 0x7f ? TITLE_FONT_SIZE * 0.55 : TITLE_FONT_SIZE;
+  }
+  const lines = Math.max(1, Math.ceil(textWidth / titleAvailableWidth));
+  return lines <= 1
+    ? BASE_ROW_HEIGHT
+    : MULTILINE_VERTICAL_CHROME + lines * TITLE_LINE_HEIGHT;
+}
+
 /** 目录只消费已有章节元数据；搜索、倒序与滚动都不能请求正文或改变阅读进度。 */
 export default function BookCatalogModal({
   chapters,
   currentIndex,
+  cachedChapterIds,
   onClose,
   onSelect,
 }: Props) {
   const { isDarkMode } = useTheme();
   const palette = detailPalette(isDarkMode);
   const insets = useSafeAreaInsets();
+  const { width: windowWidth } = useWindowDimensions();
   const [query, setQuery] = React.useState('');
   const [descending, setDescending] = React.useState(false);
   const [locateRequest, setLocateRequest] = React.useState(0);
@@ -55,6 +81,33 @@ export default function BookCatalogModal({
     return descending ? items.reverse() : items;
   }, [chapters, descending, query]);
   const currentListIndex = list.findIndex(item => item.index === currentIndex);
+  const numberColumnWidth = Math.max(36, String(chapters.length).length * 9);
+  const cachedBadgeReserve = cachedChapterIds ? 54 : 0;
+  const titleAvailableWidth = Math.max(
+    140,
+    windowWidth - 40 - numberColumnWidth - 10 - cachedBadgeReserve,
+  );
+  const itemLayouts = React.useMemo(() => {
+    let offset = 0;
+    return list.map((item, idx) => {
+      const length = estimateCatalogRowHeight(
+        item.chapter.title,
+        titleAvailableWidth,
+      );
+      const layout = { length, offset, index: idx };
+      offset += length;
+      return layout;
+    });
+  }, [list, titleAvailableWidth]);
+  const getItemLayout = React.useCallback(
+    (_data: ArrayLike<CatalogItem> | null | undefined, index: number) =>
+      itemLayouts[index] ?? {
+        length: BASE_ROW_HEIGHT,
+        offset: index * BASE_ROW_HEIGHT,
+        index,
+      },
+    [itemLayouts],
+  );
   // 搜索从首个结果开始；显式定位续读时保留当前排序，清空筛选后再寻找原始目录位置。
   const initialIndex = normalizedQuery
     ? 0
@@ -107,6 +160,8 @@ export default function BookCatalogModal({
               <Text style={[styles.count, { color: palette.secondary }]}>
                 {normalizedQuery
                   ? `匹配 ${list.length} / ${chapters.length} 项`
+                  : cachedChapterIds
+                  ? `共 ${chapters.length} 项 · 已缓存 ${cachedChapterIds.size} 项`
                   : `共 ${chapters.length} 项`}
               </Text>
             </Text>
@@ -205,6 +260,7 @@ export default function BookCatalogModal({
             data={list}
             keyExtractor={item => item.chapter.id}
             initialScrollIndex={list.length ? initialIndex : undefined}
+            getItemLayout={getItemLayout}
             onScrollToIndexFailed={onScrollToIndexFailed}
             initialNumToRender={18}
             maxToRenderPerBatch={16}
@@ -240,7 +296,7 @@ export default function BookCatalogModal({
                   style={[
                     styles.number,
                     {
-                      width: Math.max(36, String(chapters.length).length * 9),
+                      width: numberColumnWidth,
                       color: palette.secondary,
                     },
                   ]}
@@ -250,6 +306,26 @@ export default function BookCatalogModal({
                 <Text style={[styles.title, { color: palette.ink }]}>
                   {chapter.title}
                 </Text>
+                {cachedChapterIds?.has(chapter.id) ? (
+                  <View
+                    style={[
+                      styles.cachedBadge,
+                      {
+                        backgroundColor: palette.accentSurface,
+                        borderColor: palette.line,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.cachedBadgeText,
+                        { color: palette.accent },
+                      ]}
+                    >
+                      已缓存
+                    </Text>
+                  </View>
+                ) : null}
               </Pressable>
             )}
           />
@@ -316,4 +392,15 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
   },
   empty: { padding: 24, textAlign: 'center' },
+  cachedBadge: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 4,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  cachedBadgeText: {
+    fontSize: 11,
+    lineHeight: 15,
+    fontWeight: '500',
+  },
 });

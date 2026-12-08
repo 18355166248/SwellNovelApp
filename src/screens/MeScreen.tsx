@@ -24,7 +24,7 @@ import { isFullscreenSupported, setFullscreen } from '../utils/fullscreen';
 import { APP_VERSION } from '../config/appVersion';
 import { useLibraryBackup } from '../services/backup/useLibraryBackup';
 import { RestoredLibraryBackup } from '../services/backup/libraryBackup';
-import { useNavigation } from '@react-navigation/native';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { RootStackParamList } from '../types/navigation';
@@ -48,6 +48,11 @@ import { bookFinishedInYear } from '../utils/bookCompletion';
 import { useAtomValue } from 'jotai';
 import { journalsAtom } from '../store/atoms';
 import { journalEntries } from '../utils/journals';
+import {
+  getProvisioningInfo,
+  ProvisioningInfoData,
+} from '../native/ProvisioningInfo';
+import { formatProvisioningExpirySummary } from '../utils/provisioningReminder';
 
 type NavigationProp = NativeStackNavigationProp<RootStackParamList>;
 
@@ -129,6 +134,36 @@ export default function MeScreen({
     title: string;
     message: string;
   } | null>(null);
+  const [provisioningInfo, setProvisioningInfo] =
+    React.useState<ProvisioningInfoData | null>(null);
+  const [provisioningNowMs, setProvisioningNowMs] = React.useState(() =>
+    Date.now(),
+  );
+  const provisioningSummary = React.useMemo(
+    () => formatProvisioningExpirySummary(provisioningInfo, provisioningNowMs),
+    [provisioningInfo, provisioningNowMs],
+  );
+
+  useFocusEffect(
+    React.useCallback(() => {
+      if (Platform.OS !== 'ios') {
+        return;
+      }
+      let active = true;
+      setProvisioningNowMs(Date.now());
+      getProvisioningInfo()
+        .then(info => {
+          if (active) {
+            setProvisioningInfo(info);
+            setProvisioningNowMs(Date.now());
+          }
+        })
+        .catch(() => {});
+      return () => {
+        active = false;
+      };
+    }, []),
+  );
   const feedbackTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(
     null,
   );
@@ -1246,10 +1281,30 @@ export default function MeScreen({
             icon="info-outline"
             title="版本"
             desc={APP_VERSION}
-            borderColor="transparent"
+            borderColor={
+              provisioningSummary ? theme.colors.border : 'transparent'
+            }
             textColor={theme.colors.text}
             subColor={theme.colors.textSecondary}
           />
+          {provisioningSummary ? (
+            <SettingRow
+              icon="schedule"
+              title="免费签名有效期"
+              desc={provisioningSummary.description}
+              borderColor="transparent"
+              textColor={
+                provisioningSummary.isExpiringSoon
+                  ? theme.colors.danger
+                  : theme.colors.text
+              }
+              subColor={
+                provisioningSummary.isExpiringSoon
+                  ? theme.colors.danger
+                  : theme.colors.textSecondary
+              }
+            />
+          ) : null}
         </View>
       </ScrollView>
 

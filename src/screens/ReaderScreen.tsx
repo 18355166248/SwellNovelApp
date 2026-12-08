@@ -24,7 +24,6 @@ import {
   BackHandler,
   Alert,
   Image,
-  ImageBackground,
   useWindowDimensions,
   InteractionManager,
   AppState,
@@ -41,6 +40,8 @@ import * as Orientation from '../native/Orientation';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../types/navigation';
 import { Icon } from '../components';
+import { ForwardCacheModal } from '../components/ForwardCacheModal';
+import { getSourceById, resolveSource } from '../services/source/registry';
 import {
   useAllBooks,
   useSelectBook,
@@ -69,6 +70,7 @@ import {
   useRemoveBookmark,
   useEnsureChapterContent,
   useLoadNextChapterPage,
+  useCacheWholeBook,
   useAddReadingTime,
 } from '../store';
 import {
@@ -104,6 +106,7 @@ import {
   breakLinesCooperatively,
   buildPages,
   calculatePageHeightCorrection,
+  countCodePoints,
   getNativePageEndOffset,
   type NativeReaderLine,
   findPageByOffset,
@@ -267,7 +270,7 @@ function findReaderPageScrollNode(): HTMLElement | null {
 // 当前章与相邻章节统一使用跨端字符宽度表断行。不要再挂载包含整章正文的隐藏
 // Text 做 onTextLayout：它会在首屏出现后继续占用原生布局与 JS 线程数秒。
 const estimatedLinesCache = new Map<string, ReaderLine[]>();
-const READER_LINES_CACHE_LIMIT = 16;
+const READER_LINES_CACHE_LIMIT = 48;
 type ParsedChapterContent = {
   content: string;
   paragraphs: string[];
@@ -276,11 +279,11 @@ type ParsedChapterContent = {
 // 来回切章时分页虽已缓存，但重新 split 正文并逐字符统计 Unicode 长度仍会阻塞
 // 超长章节。按章节保留最近解析结果，让返回相邻章节只做 O(1) 命中检查。
 const parsedChapterCache = new Map<string, ParsedChapterContent>();
-const PARSED_CHAPTER_CACHE_LIMIT = 12;
+const PARSED_CHAPTER_CACHE_LIMIT = 24;
 // 完整分页结果也要缓存。只缓存断行仍会在章节边界同步遍历所有行重新组页，
 // 大字号章节会占住 JS 线程，直接表现为手势结束时掉帧。
 const readerPagesCache = new Map<string, ReaderPageData[]>();
-const READER_PAGES_CACHE_LIMIT = 24;
+const READER_PAGES_CACHE_LIMIT = 64;
 
 const yieldToReaderInteraction = () =>
   new Promise<void>(resolve => setTimeout(resolve, 0));
@@ -302,7 +305,7 @@ function getParsedChapterContent(
     content,
     paragraphs,
     textLength: paragraphs.reduce(
-      (sum, paragraph) => sum + Array.from(paragraph).length,
+      (sum, paragraph) => sum + countCodePoints(paragraph),
       0,
     ),
   };
@@ -452,6 +455,89 @@ export default function ReaderScreen() {
   React.useEffect(() => {
     loadNextPageRef.current = loadNextChapterPage;
   });
+  const cacheWholeBook = useCacheWholeBook();
+  const supportsForwardCache =
+    isOnline &&
+    !!book?.source &&
+    !!(getSourceById(book.source.name) || resolveSource(book.source.bookUrl)) &&
+    chapters.length > 0;
+  const [forwardCacheModalOpen, setForwardCacheModalOpen] =
+    React.useState(false);
+  const [forwardCaching, setForwardCaching] = React.useState({
+    active: false,
+    done: 0,
+    total: 0,
+  });
+  const [forwardCacheMsg, setForwardCacheMsg] = React.useState('');
+  const forwardCacheAbortRef = React.useRef<AbortController | null>(null);
+  React.useEffect(() => () => forwardCacheAbortRef.current?.abort(), []);
+  React.useEffect(() => {
+    if (!forwardCacheMsg || forwardCaching.active) return;
+    const timer = setTimeout(() => setForwardCacheMsg(''), 3500);
+    return () => clearTimeout(timer);
+  }, [forwardCacheMsg, forwardCaching.active]);
+  const forwardCachePct =
+    forwardCaching.total > 0
+      ? Math.round((forwardCaching.done / forwardCaching.total) * 100)
+      : 0;
+  const startForwardCache = async (maxChapters?: number) => {
+    if (
+      forwardCacheAbortRef.current ||
+      !supportsForwardCache ||
+      taskSignal.aborted
+    )
+      return;
+    const controller = new AbortController();
+    const unlink = forwardAbort(taskSignal, controller);
+    forwardCacheAbortRef.current = controller;
+    const targetTotal =
+      maxChapters == null
+        ? Math.max(0, chapters.length - chapterIndex)
+        : Math.min(maxChapters, Math.max(0, chapters.length - chapterIndex));
+    setForwardCaching({ active: true, done: 0, total: targetTotal });
+    setForwardCacheMsg('');
+    try {
+      const res = await cacheWholeBook(
+        bookId,
+        p => {
+          if (!taskSignal.aborted) {
+            setForwardCaching({ active: true, done: p.done, total: p.total });
+          }
+        },
+        controller.signal,
+        {
+          startChapterId: chapters[chapterIndex]?.id,
+          startIndex: chapterIndex,
+          maxChapters,
+        },
+      );
+      if (taskSignal.aborted) return;
+      setForwardCacheMsg(
+        res.cancelled
+          ? `已停止缓存（${res.done}/${res.total} 章）`
+          : res.done >= res.total
+          ? `已缓存后续 ${res.total} 章`
+          : `已缓存后续 ${res.done}/${res.total} 章（部分失败）`,
+      );
+    } catch {
+      if (taskSignal.aborted) return;
+      setForwardCacheMsg('往后缓存失败，请检查网络后重试');
+    } finally {
+      unlink();
+      if (forwardCacheAbortRef.current === controller) {
+        forwardCacheAbortRef.current = null;
+        setForwardCaching(prev => ({ ...prev, active: false }));
+      }
+    }
+  };
+  const onPressForwardCache = () => {
+    if (forwardCacheAbortRef.current) {
+      forwardCacheAbortRef.current.abort();
+      return;
+    }
+    if (!supportsForwardCache || taskSignal.aborted) return;
+    setForwardCacheModalOpen(true);
+  };
 
   const settings = useReaderSettings();
   const storedDisplay = useReaderDisplay();
@@ -832,18 +918,24 @@ export default function ReaderScreen() {
     return () => clearTimeout(timer);
   }, [textSearchInput]);
 
+  const drawerVisibleInTree = drawerOpen || drawerTransition.mounted;
   const searchableChapters = React.useMemo(
     () =>
-      chapters.map(item =>
-        hasUsableChapterContent(item, book?.source?.name)
-          ? item
-          : { ...item, content: '' },
-      ),
-    [book?.source?.name, chapters],
+      drawerVisibleInTree && drawerTab === 'search'
+        ? chapters.map(item =>
+            hasUsableChapterContent(item, book?.source?.name)
+              ? item
+              : { ...item, content: '' },
+          )
+        : [],
+    [book?.source?.name, chapters, drawerTab, drawerVisibleInTree],
   );
   const textSearchResults = React.useMemo(
-    () => searchChapterText(searchableChapters, textSearchQuery),
-    [searchableChapters, textSearchQuery],
+    () =>
+      drawerVisibleInTree && drawerTab === 'search'
+        ? searchChapterText(searchableChapters, textSearchQuery)
+        : [],
+    [drawerTab, drawerVisibleInTree, searchableChapters, textSearchQuery],
   );
   const searchableChapterCount = React.useMemo(
     () => searchableChapters.filter(item => item.content.length > 0).length,
@@ -851,10 +943,11 @@ export default function ReaderScreen() {
   );
   const textSearchPending = textSearchInput.trim() !== textSearchQuery;
   const drawerList = React.useMemo(() => {
+    if (!drawerVisibleInTree) return [];
     let list = chapters.map((c, idx) => ({ c, idx }));
     if (drawerOrder === 'desc') list = list.slice().reverse();
     return list;
-  }, [chapters, drawerOrder]);
+  }, [chapters, drawerOrder, drawerVisibleInTree]);
 
   const drawerTargetIndex = React.useMemo(() => {
     const targetChapterIndex = resolveChapterSearchIndex(
@@ -1652,6 +1745,25 @@ export default function ReaderScreen() {
     taskSignal,
   ]);
 
+  const neighborPreparationIndices = React.useMemo(
+    () => [
+      ...(chapterIndex > 0 ? [chapterIndex - 1] : []),
+      ...getForwardPrefetchIndices(chapterIndex, total),
+    ],
+    [chapterIndex, total],
+  );
+  const neighborPreparationSignature = neighborPreparationIndices
+    .map(index => {
+      const item = chapters[index];
+      if (!item) return `${index}:none`;
+      return `${index}:${item.id}:${item.contentVersion ?? ''}:${
+        hasUsableChapterContent(item, book?.source?.name) ? item.content.length : 0
+      }`;
+    })
+    .join('|');
+  const latestChaptersForPrepRef = React.useRef(chapters);
+  latestChaptersForPrepRef.current = chapters;
+
   React.useEffect(() => {
     if (
       !readerFocused ||
@@ -1660,12 +1772,9 @@ export default function ReaderScreen() {
       settings.pageMode !== 'page'
     )
       return;
-    const neighborIndices = [
-      ...(chapterIndex > 0 ? [chapterIndex - 1] : []),
-      ...getForwardPrefetchIndices(chapterIndex, total),
-    ];
-    const targets = neighborIndices
-      .map(index => chapters[index])
+    const currentChapters = latestChaptersForPrepRef.current;
+    const targets = neighborPreparationIndices
+      .map(index => currentChapters[index])
       .filter((item): item is Chapter =>
         hasUsableChapterContent(item, book?.source?.name),
       );
@@ -1774,8 +1883,8 @@ export default function ReaderScreen() {
     bodyFont,
     book?.title,
     book?.source?.name,
-    chapterIndex,
-    chapters,
+    neighborPreparationIndices,
+    neighborPreparationSignature,
     effectiveBodyFontSize,
     display.lineHeight,
     pageMetrics.bodyHeight,
@@ -1785,7 +1894,6 @@ export default function ReaderScreen() {
     pageMetrics.paraGap,
     settings.pageMode,
     status,
-    total,
   ]);
 
   React.useEffect(() => {
@@ -1866,7 +1974,13 @@ export default function ReaderScreen() {
           commitChapter();
           return;
         }
-        // 先独立提交等待态，再切章节触发同步分页；否则 React 批处理会让 Loading
+        if (targetReady) {
+          // 目标章正文已就绪时直接切换，跳过 32ms loading 遮罩与整表卸载闪动。
+          setStatus('ready');
+          commitChapter();
+          return;
+        }
+        // 未缓存章节先独立提交等待态，再切章节触发网络加载；否则 React 批处理会让 Loading
         // 与新正文同批出现，用户只能感知到手势失灵和一段主线程停顿。
         setStatus('loading');
         transitionRef.current = setTimeout(
@@ -2658,15 +2772,7 @@ export default function ReaderScreen() {
       const isLastPage = index === pages.length - 1;
 
       return (
-        <ImageBackground
-          source={READER_BACKGROUND_ARTWORK[activeThemeKey]!}
-          resizeMode="stretch"
-          imageStyle={{
-            opacity: getReaderArtworkOpacity(
-              activeThemeKey,
-              activeBackgroundOpacity,
-            ),
-          }}
+        <View
           style={[
             styles.pagePanel,
             {
@@ -2683,7 +2789,7 @@ export default function ReaderScreen() {
             accessibilityRole="button"
             accessibilityLabel="阅读正文，点击左侧或右侧翻页，点击中间显示工具栏"
             onPress={handlePagedReaderPress}
-            // ImageBackground 负责页内原画，Pressable 只承载正文和翻页点击，避免原生分页裁掉绝对定位图片。
+            // 底层背景图由外层容器单次绘制，Pressable 只承载正文和翻页点击，避免重复全屏图开销。
             style={styles.pagePressTarget}
           >
             {item.showHeader && (
@@ -2766,8 +2872,7 @@ export default function ReaderScreen() {
                       marginTop: i === 0 ? 0 : display.paraGap,
                       backgroundColor: isExcerptRange(
                         block.startOffset,
-                        block.startOffset +
-                          Array.from(block.text.replace(/\n/g, '')).length,
+                        block.startOffset + countCodePoints(block.text, true),
                       )
                         ? 'rgba(202,154,70,.18)'
                         : 'transparent',
@@ -2789,15 +2894,13 @@ export default function ReaderScreen() {
               </Text>
             )}
           </Pressable>
-        </ImageBackground>
+        </View>
       );
     },
     [
       book?.author,
       book?.title,
       bodyFont,
-      activeBackgroundOpacity,
-      activeThemeKey,
       chapter?.title,
       chapter?.nextPageUrl,
       display.fontSize,
@@ -3014,7 +3117,7 @@ export default function ReaderScreen() {
     let logicalPosition = 0;
     return paragraphs.map((p, i) => {
       const position = logicalPosition;
-      const paragraphLength = Array.from(p).length;
+      const paragraphLength = countCodePoints(p);
       logicalPosition += paragraphLength;
       const highlighted = isExcerptRange(position, position + paragraphLength);
       return (
@@ -3103,23 +3206,22 @@ export default function ReaderScreen() {
         );
       }}
     >
-      {settings.pageMode !== 'page' &&
-        READER_BACKGROUND_ARTWORK[activeThemeKey] && (
-          <Image
-            source={READER_BACKGROUND_ARTWORK[activeThemeKey]!}
-            // 滚动模式只在页面底层绘制一次；翻页模式由各分页单元绘制，避免透明度叠加失真。
-            resizeMode="stretch"
-            style={[
-              StyleSheet.absoluteFill,
-              {
-                opacity: getReaderArtworkOpacity(
-                  activeThemeKey,
-                  activeBackgroundOpacity,
-                ),
-              },
-            ]}
-          />
-        )}
+      {READER_BACKGROUND_ARTWORK[activeThemeKey] && (
+        <Image
+          source={READER_BACKGROUND_ARTWORK[activeThemeKey]!}
+          // 统一在页面底层单次绘制纹理，避免翻页模式下每个分页 cell 重复挂载全屏原画。
+          resizeMode="stretch"
+          style={[
+            StyleSheet.absoluteFill,
+            {
+              opacity: getReaderArtworkOpacity(
+                activeThemeKey,
+                activeBackgroundOpacity,
+              ),
+            },
+          ]}
+        />
+      )}
       {status === 'ready' &&
         (settings.pageMode === 'page' ? (
           <>
@@ -3725,6 +3827,14 @@ export default function ReaderScreen() {
               toggleBookmark(bookId, chapter.id, currentOffsetRef.current)
             }
           />
+          {supportsForwardCache && (
+            <ReaderAction
+              icon={forwardCaching.active ? 'stop' : 'file-download'}
+              label={forwardCaching.active ? `${forwardCachePct}%` : '缓存'}
+              color={display.chrome.ink}
+              onPress={onPressForwardCache}
+            />
+          )}
           <ReaderAction
             icon={isNight ? 'wb-sunny' : 'brightness-2'}
             label={isNight ? '日间' : '夜间'}
@@ -3743,7 +3853,41 @@ export default function ReaderScreen() {
             }}
           />
         </View>
+        {(forwardCaching.active || !!forwardCacheMsg) && (
+          <Text
+            style={{
+              color: display.chrome.sheetSub,
+              fontSize: 11.5,
+              textAlign: 'center',
+              marginTop: 6,
+            }}
+          >
+            {forwardCaching.active
+              ? `正在从当前章往后缓存：${forwardCaching.done}/${forwardCaching.total} 章（再点缓存可停止）`
+              : forwardCacheMsg}
+          </Text>
+        )}
       </Animated.View>
+
+      <ForwardCacheModal
+        visible={forwardCacheModalOpen}
+        chapterTitle={chapters[chapterIndex]?.title}
+        chapterIndex={chapterIndex}
+        totalChapters={chapters.length}
+        colors={{
+          background: display.chrome.sheetBg,
+          ink: display.chrome.sheetInk,
+          secondary: display.chrome.sheetSub,
+          border: display.chrome.hair,
+          subtle: display.chrome.field,
+          accent: NOVEL_ACCENT,
+        }}
+        onClose={() => setForwardCacheModalOpen(false)}
+        onSelect={maxChapters => {
+          setForwardCacheModalOpen(false);
+          startForwardCache(maxChapters);
+        }}
+      />
 
       {excerptDraft ? (
         <ReaderExcerptSheet
@@ -5139,7 +5283,7 @@ export default function ReaderScreen() {
   );
 }
 
-function ReaderAction({
+const ReaderAction = React.memo(function ReaderAction({
   icon,
   label,
   color,
@@ -5161,7 +5305,7 @@ function ReaderAction({
       <Text style={{ color, fontSize: 11, marginTop: 5 }}>{label}</Text>
     </Pressable>
   );
-}
+});
 
 const styles = StyleSheet.create({
   container: { flex: 1, overflow: 'hidden' },

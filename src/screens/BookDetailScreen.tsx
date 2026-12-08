@@ -18,6 +18,7 @@ import {
 } from 'react-native';
 import { useTheme } from '../theme/ThemeContext';
 import { Text, Icon, LinearGradient, BookCover } from '../components';
+import { ForwardCacheModal } from '../components/ForwardCacheModal';
 import { SERIF_FONT } from '../theme/fonts';
 import {
   useNavigation,
@@ -36,6 +37,7 @@ import {
   useCacheWholeBook,
   useCheckBookUpdate,
   useToggleBookFollow,
+  type CacheWholeBookOptions,
 } from '../store';
 import { resumeChapterIndex } from '../utils/chapters';
 import { sanitizeBookDescription } from '../utils/bookDescription';
@@ -80,13 +82,21 @@ export default function BookDetailScreen() {
   const toggleBookFollow = useToggleBookFollow();
   const bottomActionOffset = Math.max(insets.bottom, 12);
 
-  // 在线书专属：检查更新 / 缓存全本的进行态与结果提示。
+  // 在线书专属：检查更新 / 缓存全本或往后缓存的进行态与结果提示。
   const [checking, setChecking] = React.useState(false);
-  const [caching, setCaching] = React.useState({
+  const [caching, setCaching] = React.useState<{
+    active: boolean;
+    mode: 'whole' | 'forward';
+    done: number;
+    total: number;
+  }>({
     active: false,
+    mode: 'whole',
     done: 0,
     total: 0,
   });
+  const [forwardCacheModalOpen, setForwardCacheModalOpen] =
+    React.useState(false);
   const [onlineMsg, setOnlineMsg] = React.useState('');
   const [showDeletePrompt, setShowDeletePrompt] = React.useState(false);
   const [catalogOpen, setCatalogOpen] = React.useState(false);
@@ -137,6 +147,7 @@ export default function BookDetailScreen() {
       setCatalogOpen(false);
       setRecordsOpen(false);
       setShowDeletePrompt(false);
+      setForwardCacheModalOpen(false);
     }
   }, [focused]);
   React.useEffect(() => {
@@ -154,13 +165,16 @@ export default function BookDetailScreen() {
   const cacheAbortRef = React.useRef<AbortController | null>(null);
   React.useEffect(() => () => cacheAbortRef.current?.abort(), []);
   // 正文校验会扫描缓存内容，只在章节或书源变更时执行，避免按钮状态更新反复扫描整本书。
-  const cachedCount = React.useMemo(
-    () =>
-      chapters.filter(c =>
-        isCompleteOnlineChapterCacheUsable(c, book?.source?.name),
-      ).length,
-    [chapters, book?.source?.name],
-  );
+  const cachedChapterIds = React.useMemo(() => {
+    const ids = new Set<string>();
+    for (const c of chapters) {
+      if (isCompleteOnlineChapterCacheUsable(c, book?.source?.name)) {
+        ids.add(c.id);
+      }
+    }
+    return ids;
+  }, [chapters, book?.source?.name]);
+  const cachedCount = cachedChapterIds.size;
   const supportsCatalogActions = !!book?.source;
   const supportsWholeBookCache =
     !!book?.source &&
@@ -210,14 +224,14 @@ export default function BookDetailScreen() {
     }
   };
 
-  const onCacheAll = async () => {
-    // 已在缓存时，再次点击即停止。
-    // state 要等下一次渲染才更新；同一帧连点也必须停止已有任务，不能启动第二个下载。
-    if (cacheAbortRef.current) {
-      cacheAbortRef.current?.abort();
-      return;
-    }
+  const runCacheTask = async (
+    mode: 'whole' | 'forward',
+    options?: CacheWholeBookOptions,
+    initialDone = cachedCount,
+    initialTotal = chapters.length,
+  ) => {
     if (
+      cacheAbortRef.current ||
       checking ||
       taskSignal.aborted ||
       catalogNeedsRepair ||
@@ -229,24 +243,31 @@ export default function BookDetailScreen() {
     const controller = new AbortController();
     const unlink = forwardAbort(taskSignal, controller);
     cacheAbortRef.current = controller;
-    setCaching({ active: true, done: cachedCount, total: chapters.length });
+    setCaching({
+      active: true,
+      mode,
+      done: initialDone,
+      total: initialTotal,
+    });
     setOnlineMsg('');
     try {
       const res = await cacheWholeBook(
         bookId,
         p => {
           if (!taskSignal.aborted)
-            setCaching({ active: true, done: p.done, total: p.total });
+            setCaching({ active: true, mode, done: p.done, total: p.total });
         },
         controller.signal,
+        options,
       );
       if (taskSignal.aborted) return;
+      const scopeLabel = mode === 'forward' ? '后续 ' : '';
       setOnlineMsg(
         res.cancelled
-          ? `已停止，缓存了 ${res.done}/${res.total} 项正文`
+          ? `已停止，缓存了${scopeLabel} ${res.done}/${res.total} 项正文`
           : res.done >= res.total
-          ? `已缓存全部 ${res.total} 项正文，可离线阅读`
-          : `已缓存 ${res.done}/${res.total} 项正文（部分失败，可重试）`,
+          ? `已缓存${mode === 'forward' ? '全部目标 ' : '全部 '}${res.total} 项正文，可离线阅读`
+          : `已缓存${scopeLabel} ${res.done}/${res.total} 项正文（部分失败，可重试）`,
       );
     } catch {
       if (taskSignal.aborted) return;
@@ -258,6 +279,33 @@ export default function BookDetailScreen() {
         setCaching(prev => ({ ...prev, active: false }));
       }
     }
+  };
+
+  const onCacheAll = async () => {
+    // 已在缓存全本时，再次点击即停止。
+    // state 要等下一次渲染才更新；同一帧连点也必须停止已有任务，不能启动第二个下载。
+    if (cacheAbortRef.current) {
+      if (caching.mode === 'whole') cacheAbortRef.current.abort();
+      return;
+    }
+    await runCacheTask('whole');
+  };
+
+  const onCacheForward = () => {
+    if (cacheAbortRef.current) {
+      if (caching.mode === 'forward') cacheAbortRef.current.abort();
+      return;
+    }
+    if (
+      checking ||
+      taskSignal.aborted ||
+      catalogNeedsRepair ||
+      !supportsCatalogActions ||
+      !supportsWholeBookCache ||
+      !chapters.length
+    )
+      return;
+    setForwardCacheModalOpen(true);
   };
 
   if (!book) {
@@ -573,7 +621,7 @@ export default function BookDetailScreen() {
                 accessibilityLabel={
                   catalogNeedsRepair
                     ? '目录需修复后才能缓存全本'
-                    : caching.active
+                    : caching.active && caching.mode === 'whole'
                     ? `停止缓存，当前 ${cachePct}%`
                     : supportsWholeBookCache
                     ? '缓存全本'
@@ -584,15 +632,17 @@ export default function BookDetailScreen() {
                     checking ||
                     catalogNeedsRepair ||
                     !chaptersReady ||
-                    !supportsWholeBookCache,
-                  busy: caching.active,
+                    !supportsWholeBookCache ||
+                    (caching.active && caching.mode === 'forward'),
+                  busy: caching.active && caching.mode === 'whole',
                 }}
                 onPress={onCacheAll}
                 disabled={
                   checking ||
                   catalogNeedsRepair ||
                   !chaptersReady ||
-                  !supportsWholeBookCache
+                  !supportsWholeBookCache ||
+                  (caching.active && caching.mode === 'forward')
                 }
                 style={[
                   styles.onlineBtn,
@@ -603,7 +653,8 @@ export default function BookDetailScreen() {
                       checking ||
                       catalogNeedsRepair ||
                       !chaptersReady ||
-                      !supportsWholeBookCache
+                      !supportsWholeBookCache ||
+                      (caching.active && caching.mode === 'forward')
                         ? 0.5
                         : 1,
                   },
@@ -611,7 +662,11 @@ export default function BookDetailScreen() {
               >
                 <Icon
                   family="feather"
-                  name={caching.active ? 'square' : 'download'}
+                  name={
+                    caching.active && caching.mode === 'whole'
+                      ? 'square'
+                      : 'download'
+                  }
                   size={15}
                   color={palette.ink}
                 />
@@ -620,7 +675,7 @@ export default function BookDetailScreen() {
                 >
                   {catalogNeedsRepair
                     ? '目录需修复'
-                    : caching.active
+                    : caching.active && caching.mode === 'whole'
                     ? `缓存中 ${cachePct}% · 停止`
                     : supportsWholeBookCache
                     ? '缓存全本'
@@ -628,6 +683,59 @@ export default function BookDetailScreen() {
                 </Text>
               </Pressable>
             </View>
+
+            {hasStartedReading &&
+              supportsWholeBookCache &&
+              chaptersReady &&
+              !catalogNeedsRepair && (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    caching.active && caching.mode === 'forward'
+                      ? `停止往后缓存，当前 ${cachePct}%`
+                      : '从当前阅读记录往后缓存'
+                  }
+                  accessibilityState={{
+                    disabled:
+                      checking || (caching.active && caching.mode === 'whole'),
+                    busy: caching.active && caching.mode === 'forward',
+                  }}
+                  disabled={
+                    checking || (caching.active && caching.mode === 'whole')
+                  }
+                  onPress={onCacheForward}
+                  style={[
+                    styles.onlineBtn,
+                    {
+                      marginTop: 8,
+                      backgroundColor: palette.subtle,
+                      borderColor: palette.line,
+                      opacity:
+                        checking || (caching.active && caching.mode === 'whole')
+                          ? 0.5
+                          : 1,
+                    },
+                  ]}
+                >
+                  <Icon
+                    family="feather"
+                    name={
+                      caching.active && caching.mode === 'forward'
+                        ? 'square'
+                        : 'fast-forward'
+                    }
+                    size={15}
+                    color={palette.ink}
+                  />
+                  <Text
+                    style={{ fontSize: 13, lineHeight: 20, color: palette.ink }}
+                  >
+                    {caching.active && caching.mode === 'forward'
+                      ? `缓存后续 ${cachePct}% (${caching.done}/${caching.total}) · 停止`
+                      : `缓存后续（从第 ${resumeIdx + 1} 章往后）`}
+                  </Text>
+                </Pressable>
+              )}
 
             {!!onlineMsg && !checking && /失败/.test(onlineMsg) && (
               <Pressable
@@ -989,6 +1097,7 @@ export default function BookDetailScreen() {
         <BookCatalogModal
           chapters={chapters}
           currentIndex={resumeIdx}
+          cachedChapterIds={book?.source ? cachedChapterIds : undefined}
           onClose={() => setCatalogOpen(false)}
           onSelect={idx => {
             setCatalogOpen(false);
@@ -1053,6 +1162,39 @@ export default function BookDetailScreen() {
           </View>
         </View>
       ) : null}
+
+      <ForwardCacheModal
+        visible={forwardCacheModalOpen}
+        chapterTitle={chapters[resumeIdx]?.title}
+        chapterIndex={resumeIdx}
+        totalChapters={chapters.length}
+        colors={{
+          background: palette.surface,
+          ink: palette.ink,
+          secondary: palette.secondary,
+          border: palette.line,
+          subtle: palette.subtle,
+          accent: palette.accent,
+        }}
+        onClose={() => setForwardCacheModalOpen(false)}
+        onSelect={maxChapters => {
+          setForwardCacheModalOpen(false);
+          const targetTotal =
+            maxChapters == null
+              ? Math.max(0, chapters.length - resumeIdx)
+              : Math.min(maxChapters, Math.max(0, chapters.length - resumeIdx));
+          runCacheTask(
+            'forward',
+            {
+              startChapterId: chapters[resumeIdx]?.id,
+              startIndex: resumeIdx,
+              maxChapters,
+            },
+            0,
+            targetTotal,
+          );
+        }}
+      />
 
       <View
         pointerEvents="box-none"

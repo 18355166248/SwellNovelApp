@@ -1295,3 +1295,31 @@ it('TXT 完整目录校验失败时，不退回保存网页里的最新少量章
   expect(mockStore.get(booksAtom)).toEqual([]);
   expect(saveBookChapters).not.toHaveBeenCalled();
 });
+
+it('支持从指定阅读记录章节往后缓存指定章数，跳过前置章节', async () => {
+  const book = incomingBook();
+  const list = [1, 2, 3, 4, 5].map(n => chapter(book.id, `ch-${n}`, n));
+  mockStore.set(booksAtom, [book]);
+  mockStore.set(chaptersAtom, { [book.id]: list });
+  const parse = jest
+    .spyOn(getSourceById('xuanhuange')!, 'parseChapterContent')
+    .mockResolvedValue({
+      content: '完整有效正文。'.repeat(100),
+      complete: true,
+    });
+  const result = await useCacheWholeBook()(book.id, undefined, undefined, {
+    startChapterId: list[2].id,
+    maxChapters: 2,
+  });
+  expect(result).toEqual({ done: 2, total: 2 });
+  expect(parse.mock.calls.map(call => call[0])).toEqual([
+    sourceUrl(3),
+    sourceUrl(4),
+  ]);
+  const updated = mockStore.get(chaptersAtom)[book.id];
+  expect(updated[0].content).toBe('');
+  expect(updated[1].content).toBe('');
+  expect(updated[2].content).not.toBe('');
+  expect(updated[3].content).not.toBe('');
+  expect(updated[4].content).toBe('');
+});

@@ -177,6 +177,20 @@ export interface ReaderPageData {
   showHeader: boolean;
 }
 
+export function countCodePoints(text: string, ignoreNewlines = false): number {
+  let count = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (ignoreNewlines && code === 10) continue;
+    count += 1;
+    if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) {
+      const next = text.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) i += 1;
+    }
+  }
+  return count;
+}
+
 /**
  * 按像素高度组页：每行占 lineHeight，相邻段落之间额外占 paraGap，
  * 这样段间距（marginTop）能被准确计入分页，避免最后一行溢出页面。
@@ -277,10 +291,10 @@ export function buildPages({
     }
 
     // iOS 的断行边界可能位于估算行中间，只拆当前页尾；余下字符完整交给下一页。
-    const chars = Array.from(line.text);
     const indent = startsParagraph && line.text.startsWith(INDENT) ? 2 : 0;
     const split = end - line.charOffset + indent;
-    if (end > line.charOffset && split < chars.length) {
+    if (end > line.charOffset && split < countCodePoints(line.text)) {
+      const chars = Array.from(line.text);
       blockLines.push(chars.slice(0, split).join(''));
       pushPage();
       appendLine({
@@ -331,7 +345,7 @@ export function getNativePageEndOffset({
     const indent = text.startsWith(INDENT) ? 2 : 0;
     for (const line of nativeLines) {
       if (top + line.y + line.height > availableHeight + 1) return end;
-      count += Array.from(line.text).length;
+      count += countCodePoints(line.text);
       end = block.startOffset + Math.max(0, count - indent);
     }
     const last = nativeLines[nativeLines.length - 1];
@@ -396,7 +410,7 @@ export function linesFromTextLayout(
       displayChars.push(ch);
       logicalOffsets.push(logical);
     }
-    for (const ch of Array.from(paragraph)) {
+    for (const ch of paragraph) {
       displayChars.push(ch);
       logicalOffsets.push(logical);
       logical += 1;
@@ -419,7 +433,7 @@ export function linesFromTextLayout(
         ] ?? 0,
       isParagraphStart: paragraphStarts.has(start),
     });
-    pos += Array.from(text).length;
+    pos += countCodePoints(text);
   });
 
   return lines;

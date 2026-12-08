@@ -5,6 +5,7 @@ import { base64ToBytes, decodeUtf8Bytes } from './decodeText';
 import { JsonObjectArrayParser } from './jsonObjectArrayParser';
 
 const READ_CHUNK_BYTES = 32 * 1024;
+const YIELD_BUDGET_MS = 8;
 
 /** 找出块尾尚未读完的 UTF-8 字符；中文和扩展字符可能跨越原生按字节读取的边界。 */
 function completeUtf8End(bytes: Uint8Array): number {
@@ -36,6 +37,7 @@ export async function readChapterFile(
   const parser = new JsonObjectArrayParser<Chapter>();
   let position = 0;
   let tail = new Uint8Array(0);
+  let lastYieldAt = Date.now();
   while (position < size) {
     throwIfAborted(signal);
     // RNFS 的 utf8 模式会在返回 Promise 前同步解码整本 Base64，取消检查来不及执行。
@@ -57,8 +59,14 @@ export async function readChapterFile(
     const end = completeUtf8End(bytes);
     parser.push(decodeUtf8Bytes(bytes.subarray(0, end)));
     tail = bytes.slice(end);
-    // 仅串 Promise 微任务仍会挡住触摸事件，必须真正让出一次事件循环。
-    await new Promise<void>(resolve => setTimeout(resolve, 0));
+    // 首块读取后及超过单帧预算时让出一次事件循环，兼顾大文件吞吐与即时取消/交互响应。
+    if (
+      position === chunk.length ||
+      Date.now() - lastYieldAt >= YIELD_BUDGET_MS
+    ) {
+      await new Promise<void>(resolve => setTimeout(resolve, 0));
+      lastYieldAt = Date.now();
+    }
   }
   throwIfAborted(signal);
   if (tail.length) throw new Error('章节文件 UTF-8 字符不完整');

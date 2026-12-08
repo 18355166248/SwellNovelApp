@@ -16,6 +16,7 @@ import { FullscreenController } from './src/components/FullscreenController';
 import { WebViewFetcher } from './src/components/WebViewFetcher';
 import { AppLaunchSplash } from './src/components/AppLaunchSplash';
 import { LibraryReadyGate } from './src/components/LibraryReadyGate';
+import { ProvisioningReminderController } from './src/components/ProvisioningReminderController';
 
 // 自测模块也会引入完整书源解析链；正式包不在启动路径加载它。
 const BookshukuSelfTest = __DEV__
@@ -27,6 +28,7 @@ function AppContent() {
     <>
       <LibraryPersistence />
       <FullscreenController />
+      <ProvisioningReminderController />
       <WebViewFetcher />
       <BookshukuSelfTest />
       <LibraryReadyGate>

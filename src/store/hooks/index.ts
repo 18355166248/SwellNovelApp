@@ -60,6 +60,8 @@ export {
   useEnsureChapterContent,
   useLoadNextChapterPage,
   useCacheWholeBook,
+  type CacheWholeBookOptions,
+  type CacheProgress,
   useCheckBookUpdate,
   useToggleBookFollow,
   useCheckFollowedBooks,

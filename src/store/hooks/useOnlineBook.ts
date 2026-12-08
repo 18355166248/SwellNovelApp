@@ -997,8 +997,17 @@ export interface CacheProgress {
   cancelled?: boolean; // 被 signal 中断时为 true（done < total 属正常停止而非失败）
 }
 
+export interface CacheWholeBookOptions {
+  /** 从指定章节 id 开始往后缓存；找不到时回退到 startIndex 或第 1 章 */
+  startChapterId?: string;
+  /** 从指定下标开始往后缓存（0-based） */
+  startIndex?: number;
+  /** 最多缓存多少章（从起始章算起）；未指定则缓存到目录末尾 */
+  maxChapters?: number;
+}
+
 /**
- * 缓存整本在线书：串行抓取所有缺正文的章节并落盘，供离线阅读。已缓存的跳过。
+ * 缓存整本在线书（或从指定阅读位置往后缓存指定章数）：串行抓取缺正文的章节并落盘，供离线阅读。已缓存的跳过。
  * onProgress 回报进度；单章失败不中断，最终返回实际完成数（done < total 即部分失败）。
  * 串行是刻意的：并发抓取容易触发书源限流/封禁。
  *
@@ -1012,6 +1021,7 @@ export const useCacheWholeBook = () => {
     bookId: string,
     onProgress?: (p: CacheProgress) => void,
     signal?: AbortSignal,
+    options?: CacheWholeBookOptions,
   ): Promise<CacheProgress> => {
     const book = store
       .get(booksAtom)
@@ -1034,16 +1044,38 @@ export const useCacheWholeBook = () => {
       completeCache.set(c, usable);
       return usable;
     };
-    let total = initial.length;
-    const targets = new Set(initial.map(c => c.id));
-    let done = initial.filter(complete).length;
+    const resolveStartIndex = (list: Chapter[]) => {
+      if (options?.startChapterId) {
+        const idx = list.findIndex(c => c.id === options.startChapterId);
+        if (idx >= 0) return idx;
+      }
+      if (options?.startIndex != null) {
+        return Math.max(0, Math.min(options.startIndex, list.length - 1));
+      }
+      return 0;
+    };
+    const maxChapters = options?.maxChapters;
+    const initialStart = resolveStartIndex(initial);
+    const initialTargets =
+      maxChapters == null
+        ? initial.slice(initialStart)
+        : maxChapters <= 0
+        ? []
+        : initial.slice(initialStart, initialStart + maxChapters);
+    const targets = new Set(initialTargets.map(c => c.id));
+    let total = initialTargets.length;
+    let done = initialTargets.filter(complete).length;
     onProgress?.({ done, total });
     const refreshProgress = () => {
       const list = store.get(chaptersAtom)[bookId] ?? [];
-      // 全本缓存跨越追更时按稳定 id 遍历，并纳入中途新增章；重排不会重复抓或漏章。
-      list.forEach(c => targets.add(c.id));
-      total = list.length;
-      done = list.filter(complete).length;
+      // 全本或全部剩余缓存跨越追更时按稳定 id 遍历，并纳入中途新增章；重排不会重复抓或漏章。
+      if (maxChapters == null) {
+        const startIdx = resolveStartIndex(list);
+        list.slice(startIdx).forEach(c => targets.add(c.id));
+      }
+      const scoped = list.filter(c => targets.has(c.id));
+      total = scoped.length;
+      done = scoped.filter(complete).length;
     };
     const active = () =>
       store.get(booksAtom).some(b => b.id === bookId && !b.deletedAt);

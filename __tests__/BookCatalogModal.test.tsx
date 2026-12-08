@@ -58,8 +58,13 @@ it('完整展示长标题，四位目录序号不折行；选择仍使用原始�
   await mount();
   const props = tree.root.findByType(FlatList).props;
   expect(props.initialScrollIndex).toBe(1003);
-  // 可变行高不能使用固定偏移，否则续读位置会落到错误章节。
-  expect(props.getItemLayout).toBeUndefined();
+  // 提供按标题宽度估算的动态 getItemLayout，防止初始跳转后滑动时跳回第一章。
+  expect(typeof props.getItemLayout).toBe('function');
+  const shortLayout = props.getItemLayout(props.data, 0);
+  const longLayout = props.getItemLayout(props.data, 1003);
+  const nextLayout = props.getItemLayout(props.data, 1004);
+  expect(longLayout.length).toBeGreaterThan(shortLayout.length);
+  expect(nextLayout.offset).toBe(longLayout.offset + longLayout.length);
   const row = props.renderItem({ item: props.data[1003] });
   const [number, title] = row.props.children;
   expect(number.props.children).toBe(1004);
@@ -145,4 +150,34 @@ it('空目录禁用定位；键盘提交只收起键盘，不意外进入阅读'
   await act(() => tree.root.findByType(TextInput).props.onSubmitEditing());
   expect(dismiss).toHaveBeenCalledTimes(1);
   expect(select).not.toHaveBeenCalled();
+});
+
+it('传入 cachedChapterIds 时展示已缓存总数与对应章节的“已缓存”标识', async () => {
+  const cachedIds = new Set(['c-0', 'c-1003']);
+  await act(() => {
+    tree = Renderer.create(
+      <ThemeProvider>
+        <BookCatalogModal
+          chapters={chapters}
+          currentIndex={1003}
+          cachedChapterIds={cachedIds}
+          onClose={() => {}}
+          onSelect={select}
+        />
+      </ThemeProvider>,
+    );
+  });
+
+  expect(
+    tree.root.findAllByProps({ children: '共 1200 项 · 已缓存 2 项' }).length,
+  ).toBeGreaterThan(0);
+
+  const props = tree.root.findByType(FlatList).props;
+  const cachedRow = props.renderItem({ item: props.data[1003] });
+  const uncachedRow = props.renderItem({ item: props.data[1] });
+  expect(cachedRow.props.children[2]).not.toBeNull();
+  expect(cachedRow.props.children[2].props.children.props.children).toBe(
+    '已缓存',
+  );
+  expect(uncachedRow.props.children[2]).toBeNull();
 });
