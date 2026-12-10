@@ -1,9 +1,13 @@
 import React from 'react';
 import Renderer, { act } from 'react-test-renderer';
-import { Text, TextInput } from 'react-native';
+import { TextInput } from 'react-native';
 import ReaderExcerptSheet from '../src/screens/reader/ReaderExcerptSheet';
+import { copyTextToClipboard } from '../src/utils/clipboard';
 
 jest.mock('../src/components', () => ({ Icon: () => null }));
+jest.mock('../src/utils/clipboard', () => ({
+  copyTextToClipboard: jest.fn().mockResolvedValue(true),
+}));
 
 describe('ReaderExcerptSheet', () => {
   const props = {
@@ -28,6 +32,7 @@ describe('ReaderExcerptSheet', () => {
     onClose: jest.fn(),
     onSave: jest.fn(),
     onReturnToText: jest.fn(),
+    onSearchText: jest.fn(),
   };
   let tree: Renderer.ReactTestRenderer;
   afterEach(() => {
@@ -35,19 +40,30 @@ describe('ReaderExcerptSheet', () => {
     jest.clearAllMocks();
   });
 
-  it('renders the full quote and note without a reading jump; actions stay explicit', () => {
+  const findQuoteInput = () =>
+    tree.root
+      .findAllByType(TextInput)
+      .find(node => node.props.accessibilityLabel === '长按或拖拽选择正文')!;
+
+  const findNoteInput = () =>
+    tree.root
+      .findAllByType(TextInput)
+      .find(node => node.props.accessibilityLabel === '摘抄笔记')!;
+
+  it('renders selectable quote and note without a reading jump; actions stay explicit', () => {
     act(() => {
       tree = Renderer.create(<ReaderExcerptSheet {...props} />);
     });
-    const quote = tree.root
-      .findByProps({ testID: 'excerpt-full-text' })
-      .findAllByType(Text)
-      .find(node => node.props.children === props.draft.excerpt)!;
-    expect(quote.props.numberOfLines).toBeUndefined();
-    expect(tree.root.findByType(TextInput).props.value).toBe(props.draft.note);
+    const quoteInput = findQuoteInput();
+    expect(quoteInput.props.value).toBe(props.draft.excerpt);
+    expect(quoteInput.props.editable).toBe(false);
+    expect(quoteInput.props.multiline).toBe(true);
+    expect(findNoteInput().props.value).toBe(props.draft.note);
     expect(props.onReturnToText).not.toHaveBeenCalled();
-    act(() => tree.root.findByType(TextInput).props.onChangeText('补充想法'));
+
+    act(() => findNoteInput().props.onChangeText('补充想法'));
     expect(props.onChangeNote).toHaveBeenCalledWith('补充想法');
+
     act(() =>
       tree.root
         .findAllByProps({ accessibilityLabel: '保存摘抄笔记' })[0]
@@ -55,12 +71,61 @@ describe('ReaderExcerptSheet', () => {
     );
     expect(props.onSave).toHaveBeenCalledTimes(1);
     expect(props.onReturnToText).not.toHaveBeenCalled();
+
     act(() =>
       tree.root
         .findAllByProps({ accessibilityLabel: '返回摘抄原文' })[0]
         .props.onPress(),
     );
     expect(props.onReturnToText).toHaveBeenCalledTimes(1);
+  });
+
+  it('supports dragging cursor selection to copy, search, and save partial excerpt', async () => {
+    act(() => {
+      tree = Renderer.create(
+        <ReaderExcerptSheet
+          {...props}
+          draft={{
+            chapterId: 'chapter-1',
+            position: 10,
+            excerpt: '天地玄黄宇宙洪荒',
+            note: '',
+            originalNote: '',
+            saved: false,
+          }}
+        />,
+      );
+    });
+
+    act(() => {
+      findQuoteInput().props.onSelectionChange({
+        nativeEvent: { selection: { start: 2, end: 6 } },
+      });
+    });
+
+    await act(async () => {
+      tree.root
+        .findAllByProps({ accessibilityLabel: '复制文本' })[0]
+        .props.onPress();
+    });
+    expect(copyTextToClipboard).toHaveBeenCalledWith('玄黄宇宙');
+
+    act(() => {
+      tree.root
+        .findAllByProps({ accessibilityLabel: '书内搜索选中文本' })[0]
+        .props.onPress();
+    });
+    expect(props.onSearchText).toHaveBeenCalledWith('玄黄宇宙');
+
+    act(() => {
+      tree.root
+        .findAllByProps({ accessibilityLabel: '保存摘抄笔记' })[0]
+        .props.onPress();
+    });
+    expect(props.onSave).toHaveBeenCalledWith({
+      excerpt: '玄黄宇宙',
+      position: 12,
+    });
   });
 
   it('keeps unavailable-chapter notes editable, but disables jumping to missing text', () => {
@@ -73,7 +138,7 @@ describe('ReaderExcerptSheet', () => {
       tree.root.findAllByProps({ accessibilityLabel: '返回摘抄原文' })[0].props
         .disabled,
     ).toBe(true);
-    expect(tree.root.findByType(TextInput).props.editable).not.toBe(false);
+    expect(findNoteInput().props.editable).not.toBe(false);
   });
 
   it('does not truncate imported notes longer than the normal input limit', () => {
@@ -86,9 +151,7 @@ describe('ReaderExcerptSheet', () => {
         />,
       );
     });
-    expect(tree.root.findByType(TextInput).props.maxLength).toBe(
-      longNote.length,
-    );
-    expect(tree.root.findByType(TextInput).props.value).toBe(longNote);
+    expect(findNoteInput().props.maxLength).toBe(longNote.length);
+    expect(findNoteInput().props.value).toBe(longNote);
   });
 });

@@ -3907,7 +3907,7 @@ export default function ReaderScreen() {
             )
           }
           onClose={() => closeExcerptDraft()}
-          onSave={() => {
+          onSave={override => {
             if (excerptDraft.bookmarkId) {
               updateExcerptNote(
                 bookId,
@@ -3918,13 +3918,21 @@ export default function ReaderScreen() {
               saveExcerpt(
                 bookId,
                 excerptDraft.chapterId,
-                excerptDraft.position,
-                excerptDraft.excerpt,
+                override?.position ?? excerptDraft.position,
+                override?.excerpt ?? excerptDraft.excerpt,
                 excerptDraft.note,
               );
             }
             setExcerptDraft(null);
             if (excerptDraft.returnToList) setDrawerOpen(true);
+          }}
+          onSearchText={keyword => {
+            setExcerptDraft(null);
+            setTextSearchInput(keyword);
+            setTextSearchQuery(keyword);
+            setDrawerTab('search');
+            setDrawerPositioning(false);
+            setDrawerOpen(true);
           }}
           onReturnToText={
             excerptDraft.saved && excerptChapter && excerptAnchor
