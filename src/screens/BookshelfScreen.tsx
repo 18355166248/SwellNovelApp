@@ -1128,27 +1128,102 @@ export default function BookshelfScreen() {
         </View>
       )}
       <Modal
-        visible={!!actionBook}
+        visible={!!actionBook || !!pendingDeleteIds}
         transparent
         animationType="fade"
-        onRequestClose={() => setActionBook(null)}
+        onRequestClose={() => {
+          setPendingDeleteIds(null);
+          setActionBook(null);
+        }}
       >
         <Pressable
-          style={styles.sheetBackdrop}
-          onPress={() => setActionBook(null)}
+          style={pendingDeleteIds ? styles.deleteBackdrop : styles.sheetBackdrop}
+          onPress={() => {
+            setPendingDeleteIds(null);
+            setActionBook(null);
+          }}
         >
-          <Pressable
-            style={[
-              styles.actionSheet,
-              {
-                backgroundColor: theme.colors.surface,
-                borderColor: theme.colors.border,
-              },
-              theme.shadows.md,
-            ]}
-            onPress={() => {}}
-          >
-            {actionBook ? (
+          {pendingDeleteIds ? (
+            <Pressable
+              style={[
+                styles.deleteDialog,
+                { backgroundColor: theme.colors.surface },
+                theme.shadows.md,
+              ]}
+              onPress={() => {}}
+            >
+              <Text style={[styles.deleteTitle, { color: theme.colors.text }]}>
+                移到回收站？
+              </Text>
+              <Text
+                style={[
+                  styles.deleteMessage,
+                  { color: theme.colors.textSecondary },
+                ]}
+              >
+                已选的 {pendingDeleteIds?.length ?? 0}{' '}
+                本书将移出书架。章节缓存、阅读进度与书签都会保留，可在「我的 -
+                回收站」还原。
+              </Text>
+              <View style={styles.deleteActions}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="取消移到回收站"
+                  style={({ pressed }) => [
+                    styles.deleteButton,
+                    { borderColor: theme.colors.border },
+                    pressed ? { opacity: 0.72 } : null,
+                  ]}
+                  onPress={() => setPendingDeleteIds(null)}
+                >
+                  <Text
+                    style={[
+                      styles.deleteButtonText,
+                      { color: theme.colors.text },
+                    ]}
+                  >
+                    取消
+                  </Text>
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`将 ${
+                    pendingDeleteIds?.length ?? 0
+                  } 本书移到回收站`}
+                  style={({ pressed }) => [
+                    styles.deleteButton,
+                    {
+                      backgroundColor: theme.colors.danger,
+                      borderColor: theme.colors.danger,
+                    },
+                    pressed ? { opacity: 0.85 } : null,
+                  ]}
+                  onPress={() => {
+                  if (!pendingDeleteIds) return;
+                  pendingDeleteIds.forEach(removeBook);
+                  setPendingDeleteIds(null);
+                  setSelectedBookIds([]);
+                  setSelectionMode(false);
+                }}
+                >
+                  <Text style={[styles.deleteButtonText, { color: '#fff' }]}>
+                    移到回收站
+                  </Text>
+                </Pressable>
+              </View>
+            </Pressable>
+          ) : actionBook ? (
+            <Pressable
+              style={[
+                styles.actionSheet,
+                {
+                  backgroundColor: theme.colors.surface,
+                  borderColor: theme.colors.border,
+                },
+                theme.shadows.md,
+              ]}
+              onPress={() => {}}
+            >
               <>
                 <View
                   style={[
@@ -1291,6 +1366,14 @@ export default function BookshelfScreen() {
                   ]}
                   onPress={() => {
                     const targetId = actionBook.id;
+                    // Note: Here we don't set actionBook(null) immediately, we let both be visible maybe?
+                    // The instruction says "内部根据 pendingDeleteIds ? ... : actionBook ? ... : null 切换".
+                    // So setting actionBook(null) here is fine, but it might not be needed if pendingDeleteIds takes precedence.
+                    // Actually, iOS might close the modal if both are false for a moment. But wait! We're changing it to a single Modal.
+                    // So if we just do:
+                    // setPendingDeleteIds([targetId]);
+                    // setActionBook(null);
+                    // It will remain visible because one of them is true!
                     setActionBook(null);
                     setPendingDeleteIds([targetId]);
                   }}
@@ -1331,88 +1414,8 @@ export default function BookshelfScreen() {
                   </Text>
                 </Pressable>
               </>
-            ) : null}
-          </Pressable>
-        </Pressable>
-      </Modal>
-      <Modal
-        visible={!!pendingDeleteIds}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setPendingDeleteIds(null)}
-      >
-        <Pressable
-          style={styles.deleteBackdrop}
-          onPress={() => setPendingDeleteIds(null)}
-        >
-          <Pressable
-            style={[
-              styles.deleteDialog,
-              { backgroundColor: theme.colors.surface },
-              theme.shadows.md,
-            ]}
-            onPress={() => {}}
-          >
-            <Text style={[styles.deleteTitle, { color: theme.colors.text }]}>
-              移到回收站？
-            </Text>
-            <Text
-              style={[
-                styles.deleteMessage,
-                { color: theme.colors.textSecondary },
-              ]}
-            >
-              已选的 {pendingDeleteIds?.length ?? 0}{' '}
-              本书将移出书架。章节缓存、阅读进度与书签都会保留，可在「我的 -
-              回收站」还原。
-            </Text>
-            <View style={styles.deleteActions}>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="取消移到回收站"
-                style={({ pressed }) => [
-                  styles.deleteButton,
-                  { borderColor: theme.colors.border },
-                  pressed ? { opacity: 0.72 } : null,
-                ]}
-                onPress={() => setPendingDeleteIds(null)}
-              >
-                <Text
-                  style={[
-                    styles.deleteButtonText,
-                    { color: theme.colors.text },
-                  ]}
-                >
-                  取消
-                </Text>
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={`将 ${
-                  pendingDeleteIds?.length ?? 0
-                } 本书移到回收站`}
-                style={({ pressed }) => [
-                  styles.deleteButton,
-                  {
-                    backgroundColor: theme.colors.danger,
-                    borderColor: theme.colors.danger,
-                  },
-                  pressed ? { opacity: 0.85 } : null,
-                ]}
-                onPress={() => {
-                  if (!pendingDeleteIds) return;
-                  pendingDeleteIds.forEach(removeBook);
-                  setPendingDeleteIds(null);
-                  setSelectedBookIds([]);
-                  setSelectionMode(false);
-                }}
-              >
-                <Text style={[styles.deleteButtonText, { color: '#fff' }]}>
-                  移到回收站
-                </Text>
-              </Pressable>
-            </View>
-          </Pressable>
+            </Pressable>
+          ) : null}
         </Pressable>
       </Modal>
     </View>

@@ -519,12 +519,14 @@ const ReaderBrightnessSlider = React.memo(function ReaderBrightnessSlider({
       }}
       onStartShouldSetResponder={() => true}
       onMoveShouldSetResponder={() => true}
-      onResponderGrant={e =>
-        previewBrightness(e.nativeEvent.locationX / (trackWRef.current || 1))
-      }
-      onResponderMove={e =>
-        previewBrightness(e.nativeEvent.locationX / (trackWRef.current || 1))
-      }
+      onResponderGrant={e => {
+        if (trackWRef.current <= 0) return;
+        previewBrightness(e.nativeEvent.locationX / trackWRef.current);
+      }}
+      onResponderMove={e => {
+        if (trackWRef.current <= 0) return;
+        previewBrightness(e.nativeEvent.locationX / trackWRef.current);
+      }}
       onResponderRelease={() => onCommit(latestLevelRef.current)}
       onResponderTerminate={() => onCommit(latestLevelRef.current)}
     >
@@ -1007,7 +1009,7 @@ export default function ReaderScreen() {
     undefined,
   );
   const flatListRef = React.useRef<FlatList<ReaderPageData>>(null);
-  const scrollViewRef = React.useRef<FlatList<ScrollParagraphGroup>>(null);
+  const scrollViewRef = React.useRef<ScrollView>(null);
   const currentOffsetRef = React.useRef(0);
   // state 用于渲染页码，ref 用于连续手势的同步判定；惯性被下一次拖动打断时，
   // 不能等 React 提交后才知道用户实际已经在哪一页。
@@ -2514,7 +2516,7 @@ export default function ReaderScreen() {
         contentLength: chapterTextLength,
       });
       pendingScrollPositionRef.current = null;
-      scrollViewRef.current?.scrollToOffset({ offset: y, animated: false });
+      scrollViewRef.current?.scrollTo({ y, animated: false });
     });
     return () => cancelAnimationFrame(rafId);
   }, [
@@ -3612,19 +3614,12 @@ export default function ReaderScreen() {
             />
           </>
         ) : (
-          <FlatList
+          <ScrollView
             // 正文或排版 key 变化时重挂载滚动容器，确保即使新旧内容等高，
             // onLayout 与 onContentSizeChange 也会为新 key 重新提交完整测量。
             key={scrollMeasurementKey}
             testID="reader-scroll-view"
             ref={scrollViewRef}
-            data={scrollParagraphGroups}
-            renderItem={renderScrollParagraphGroup}
-            keyExtractor={item => item.key}
-            initialNumToRender={8}
-            maxToRenderPerBatch={8}
-            windowSize={9}
-            removeClippedSubviews={Platform.OS !== 'web'}
             // 滚动正文必须限制在常驻章节栏与进度栏之间，避免文字滚进灵动岛或叠在页脚上。
             style={[
               StyleSheet.absoluteFill,
@@ -3646,80 +3641,82 @@ export default function ReaderScreen() {
             onScrollEndDrag={flushScrollModeProgress}
             onMomentumScrollEnd={flushScrollModeProgress}
             scrollEventThrottle={120}
-            ListHeaderComponent={
+          >
+            <Pressable
+              testID="reader-scroll-header-pressable"
+              onPress={toggleToolbar}
+            >
+              <Text
+                style={[
+                  styles.chapterTitle,
+                  {
+                    fontSize: display.titleSize,
+                    lineHeight: chapterTitleLineHeight,
+                    color: display.theme.text,
+                  },
+                ]}
+              >
+                {chapter?.title || book.title}
+              </Text>
+              <Text style={[styles.chapterMeta, { color: display.theme.sub }]}>
+                {book.title} · {book.author}
+              </Text>
+              {paragraphs.length === 0 && (
+                <Text style={{ color: display.theme.sub, fontSize: 14 }}>
+                  本章暂无内容
+                </Text>
+              )}
+            </Pressable>
+            
+            {scrollParagraphGroups.map(group => (
+              <React.Fragment key={group.key}>
+                {renderScrollParagraphGroup({ item: group })}
+              </React.Fragment>
+            ))}
+
+            <View
+              style={[
+                styles.endBlock,
+                { borderTopColor: display.theme.hair },
+              ]}
+            >
+              <Text style={{ color: display.theme.sub, fontSize: 12 }}>
+                {chapter?.nextPageUrl ? '本页完' : '本章完'}
+              </Text>
               <Pressable
-                testID="reader-scroll-header-pressable"
-                onPress={toggleToolbar}
+                onPress={() => {
+                  if (!loadCurrentChapterNextPage()) {
+                    goToChapter(chapterIndex + 1, 'next');
+                  }
+                }}
+                disabled={!chapter?.nextPageUrl && chapterIndex >= total - 1}
+                style={[
+                  styles.nextBtn,
+                  {
+                    borderColor: display.theme.text,
+                    opacity:
+                      !chapter?.nextPageUrl && chapterIndex >= total - 1
+                        ? 0.4
+                        : 1,
+                  },
+                ]}
               >
                 <Text
-                  style={[
-                    styles.chapterTitle,
-                    {
-                      fontSize: display.titleSize,
-                      lineHeight: chapterTitleLineHeight,
-                      color: display.theme.text,
-                    },
-                  ]}
+                  style={{
+                    color: display.theme.text,
+                    fontSize: 14,
+                    fontFamily: SERIF_FONT,
+                  }}
                 >
-                  {chapter?.title || book.title}
+                  {chapter?.nextPageUrl
+                    ? '继续本章 · 下一页'
+                    : chapterIndex >= total - 1
+                    ? '已是最新章节'
+                    : `下一章 · ${chapters[chapterIndex + 1]?.title}`}
                 </Text>
-                <Text style={[styles.chapterMeta, { color: display.theme.sub }]}>
-                  {book.title} · {book.author}
-                </Text>
-                {paragraphs.length === 0 && (
-                  <Text style={{ color: display.theme.sub, fontSize: 14 }}>
-                    本章暂无内容
-                  </Text>
-                )}
               </Pressable>
-            }
-            ListFooterComponent={
-              <Pressable onPress={toggleToolbar}>
-                <View
-                  style={[
-                    styles.endBlock,
-                    { borderTopColor: display.theme.hair },
-                  ]}
-                >
-                  <Text style={{ color: display.theme.sub, fontSize: 12 }}>
-                    {chapter?.nextPageUrl ? '本页完' : '本章完'}
-                  </Text>
-                  <Pressable
-                    onPress={() => {
-                      if (!loadCurrentChapterNextPage()) {
-                        goToChapter(chapterIndex + 1, 'next');
-                      }
-                    }}
-                    disabled={!chapter?.nextPageUrl && chapterIndex >= total - 1}
-                    style={[
-                      styles.nextBtn,
-                      {
-                        borderColor: display.theme.text,
-                        opacity:
-                          !chapter?.nextPageUrl && chapterIndex >= total - 1
-                            ? 0.4
-                            : 1,
-                      },
-                    ]}
-                  >
-                    <Text
-                      style={{
-                        color: display.theme.text,
-                        fontSize: 14,
-                        fontFamily: SERIF_FONT,
-                      }}
-                    >
-                      {chapter?.nextPageUrl
-                        ? '继续本章 · 下一页'
-                        : chapterIndex >= total - 1
-                        ? '已是最新章节'
-                        : `下一章 · ${chapters[chapterIndex + 1]?.title}`}
-                    </Text>
-                  </Pressable>
-                </View>
-              </Pressable>
-            }
-          />
+            </View>
+          </ScrollView>
         ))}
 
       {status === 'loading' && (

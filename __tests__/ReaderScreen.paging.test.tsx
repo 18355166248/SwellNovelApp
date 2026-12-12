@@ -4,7 +4,7 @@ import {
   AppState,
   Dimensions,
   Alert,
-  FlatList,
+  FlatList, ScrollView,
   TextInput,
   Text,
   type AppStateStatus,
@@ -53,6 +53,13 @@ let mockOpenDrawer = false;
 jest.mock('../src/utils/readingSession', () => ({
   startReadingSession: jest.fn(() => jest.fn()),
 }));
+
+jest.mock('../src/native/Brightness', () => ({
+  isSupported: true,
+  setBrightness: jest.fn(),
+  getBrightness: jest.fn().mockResolvedValue(0.5),
+}));
+
 jest.mock('@react-navigation/native', () => ({
   useNavigation: () => mockNavigation,
   useRoute: () => ({
@@ -1040,9 +1047,9 @@ describe('ReaderScreen paging interactions', () => {
     await mount(0, false, undefined, { pageMode: 'scroll' });
     const scroll = () =>
       tree.root
-        .findAllByType(FlatList)
+        .findAllByType(ScrollView)
         .find(node => node.props.testID === 'reader-scroll-view')!;
-    const scrollTo = jest.spyOn(scroll().instance, 'scrollToOffset');
+    const scrollTo = jest.spyOn(scroll().instance, 'scrollTo');
     await act(() => {
       scroll().props.onLayout({ nativeEvent: { layout: { height: 600 } } });
       scroll().props.onContentSizeChange(300, 5000);
@@ -1091,7 +1098,7 @@ describe('ReaderScreen paging interactions', () => {
     scrollTo.mockClear();
     await jump();
     expect(scrollTo).toHaveBeenCalledWith({
-      offset: Math.round((1200 / Array.from(body.replace(/\n/g, '')).length) * 4400),
+      y: Math.round((1200 / Array.from(body.replace(/\n/g, '')).length) * 4400),
       animated: false,
     });
     await act(() => jest.advanceTimersByTime(150));
@@ -1279,7 +1286,7 @@ describe('ReaderScreen paging interactions', () => {
     await mount(0, false, undefined, { pageMode: 'scroll', position: 1200 });
     const scroll = () =>
       tree.root
-        .findAllByType(FlatList)
+        .findAllByType(ScrollView)
         .find(node => node.props.testID === 'reader-scroll-view')!;
     await act(() =>
       scroll().props.onScroll({ nativeEvent: { contentOffset: { y: 0 } } }),
@@ -1309,7 +1316,7 @@ describe('ReaderScreen paging interactions', () => {
     await mount(0, false, undefined, { pageMode: 'scroll' });
     const scroll = () =>
       tree.root
-        .findAllByType(FlatList)
+        .findAllByType(ScrollView)
         .find(node => node.props.testID === 'reader-scroll-view')!;
     await act(() => {
       scroll().props.onLayout({ nativeEvent: { layout: { height: 600 } } });
@@ -1342,7 +1349,7 @@ describe('ReaderScreen paging interactions', () => {
     await mount(0, false, undefined, { pageMode: 'scroll' });
     const scroll = () =>
       tree.root
-        .findAllByType(FlatList)
+        .findAllByType(ScrollView)
         .find(node => node.props.testID === 'reader-scroll-view')!;
     await act(() => {
       scroll().props.onLayout({ nativeEvent: { layout: { height: 600 } } });
@@ -1398,7 +1405,7 @@ describe('ReaderScreen paging interactions', () => {
     await mount(0, false, undefined, { pageMode: 'scroll' });
     const scroll = () =>
       tree.root
-        .findAllByType(FlatList)
+        .findAllByType(ScrollView)
         .find(node => node.props.testID === 'reader-scroll-view')!;
     await act(() => {
       scroll().props.onLayout({ nativeEvent: { layout: { height: 600 } } });
@@ -1427,7 +1434,7 @@ describe('ReaderScreen paging interactions', () => {
       await mount(0, false, undefined, { pageMode: 'scroll' });
       const scroll = () =>
       tree.root
-        .findAllByType(FlatList)
+        .findAllByType(ScrollView)
         .find(node => node.props.testID === 'reader-scroll-view')!;
       await act(() => {
         scroll().props.onLayout({ nativeEvent: { layout: { height: 600 } } });
@@ -1447,4 +1454,32 @@ describe('ReaderScreen paging interactions', () => {
       spy.mockRestore();
     }
   });
+
+  it('ReaderBrightnessSlider responds correctly', async () => {
+    store.set(readerSettingsAtom, (prev) => ({ ...prev, brightness: 0.5, followSystemBrightness: false }));
+    await mount(0, false, undefined, { pageMode: 'scroll' });
+    
+    await act(() =>
+      tree.root
+        .findByProps({ testID: 'reader-scroll-header-pressable' })
+        .props.onPress(),
+    );
+    await act(() => tree.root.findByProps({ accessibilityLabel: '设置' }).props.onPress());
+    
+    const slider = tree.root.findByProps({ accessibilityLabel: '阅读亮度' });
+    await act(() => slider.props.onResponderGrant({ nativeEvent: { locationX: 100 } }));
+    expect(slider.props.accessibilityValue.now).toBe(50);
+    
+    await act(() => slider.props.onLayout({ nativeEvent: { layout: { width: 100 } } }));
+    await act(() => slider.props.onResponderMove({ nativeEvent: { locationX: 20 } }));
+    expect(tree.root.findByProps({ accessibilityLabel: '阅读亮度' }).props.accessibilityValue.now).toBe(20);
+    
+    await act(() => slider.props.onResponderRelease());
+    // After release, brightness is set via the atom, but we can just check the slider value
+    expect(slider.props.accessibilityValue.now).toBe(20);
+    
+    await act(() => tree.root.findByProps({ accessibilityLabel: '阅读亮度' }).props.onAccessibilityAction({ nativeEvent: { actionName: 'increment' } }));
+    expect(tree.root.findByProps({ accessibilityLabel: '阅读亮度' }).props.accessibilityValue.now).toBe(30);
+  });
+
 });
