@@ -253,10 +253,14 @@ export default function DiscoverScreen() {
               pressed && styles.rowPressed,
             ]}
           >
-            <Icon name="refresh" size={18} color={theme.colors.accent} />
+            {recommendState === 'loading' ? (
+              <ActivityIndicator size="small" color={theme.colors.accent} />
+            ) : (
+              <Icon name="refresh" size={18} color={theme.colors.accent} />
+            )}
           </Pressable>
         </View>
-        {recommendState === 'loading' && (
+        {recommendState === 'loading' && recommendations.length === 0 && (
           <View
             accessibilityLiveRegion="polite"
             accessibilityLabel="正在获取推荐书目"

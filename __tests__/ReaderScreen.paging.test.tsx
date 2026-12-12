@@ -5,7 +5,6 @@ import {
   Dimensions,
   Alert,
   FlatList,
-  ScrollView,
   TextInput,
   Text,
   type AppStateStatus,
@@ -213,9 +212,11 @@ describe('ReaderScreen paging interactions', () => {
     expect(mockEnsureChapter).not.toHaveBeenCalled();
     expect(mockLoadNextPage).not.toHaveBeenCalled();
     expect(startReadingSession).not.toHaveBeenCalled();
-    const directory = tree.root.findByType(FlatList).props;
+    const directory = tree.root
+      .findAllByType(FlatList)
+      .find(node => node.props.testID === 'reader-toc-list')!.props;
     await act(() =>
-      directory.renderItem({ item: directory.data[1] }).props.onPress(),
+      directory.renderItem({ item: directory.data[1] }).props.onSelect(1),
     );
     expect(mockEnsureChapter).not.toHaveBeenCalled();
     await act(() => jest.advanceTimersByTime(40));
@@ -232,9 +233,11 @@ describe('ReaderScreen paging interactions', () => {
       pageMode: 'scroll',
       position: 1500,
     });
-    const directory = tree.root.findByType(FlatList).props;
+    const directory = tree.root
+      .findAllByType(FlatList)
+      .find(node => node.props.testID === 'reader-toc-list')!.props;
     await act(() =>
-      directory.renderItem({ item: directory.data[1] }).props.onPress(),
+      directory.renderItem({ item: directory.data[1] }).props.onSelect(1),
     );
     await act(() => jest.advanceTimersByTime(40));
     expect(store.get(booksAtom)[0].readingRecords?.[0]).toMatchObject({
@@ -260,7 +263,7 @@ describe('ReaderScreen paging interactions', () => {
     await act(() =>
       directory.props
         .renderItem({ item: directory.props.data[1] })
-        .props.onPress(),
+        .props.onSelect(1),
     );
     await act(() => jest.advanceTimersByTime(40));
     await visible();
@@ -1037,9 +1040,9 @@ describe('ReaderScreen paging interactions', () => {
     await mount(0, false, undefined, { pageMode: 'scroll' });
     const scroll = () =>
       tree.root
-        .findAllByType(ScrollView)
+        .findAllByType(FlatList)
         .find(node => node.props.testID === 'reader-scroll-view')!;
-    const scrollTo = jest.spyOn(scroll().instance, 'scrollTo');
+    const scrollTo = jest.spyOn(scroll().instance, 'scrollToOffset');
     await act(() => {
       scroll().props.onLayout({ nativeEvent: { layout: { height: 600 } } });
       scroll().props.onContentSizeChange(300, 5000);
@@ -1059,8 +1062,8 @@ describe('ReaderScreen paging interactions', () => {
     const jump = async () => {
       await act(() =>
         tree.root
-          .findByProps({ testID: 'reader-scroll-view' })
-          .props.children.props.onPress(),
+          .findByProps({ testID: 'reader-scroll-header-pressable' })
+          .props.onPress(),
       );
       await act(() =>
         tree.root
@@ -1088,7 +1091,7 @@ describe('ReaderScreen paging interactions', () => {
     scrollTo.mockClear();
     await jump();
     expect(scrollTo).toHaveBeenCalledWith({
-      y: Math.round((1200 / Array.from(body.replace(/\n/g, '')).length) * 4400),
+      offset: Math.round((1200 / Array.from(body.replace(/\n/g, '')).length) * 4400),
       animated: false,
     });
     await act(() => jest.advanceTimersByTime(150));
@@ -1274,7 +1277,10 @@ describe('ReaderScreen paging interactions', () => {
 
   it('keeps the scroll resume anchor through first-frame zero offsets and changed measurements', async () => {
     await mount(0, false, undefined, { pageMode: 'scroll', position: 1200 });
-    const scroll = () => tree.root.findByType(ScrollView);
+    const scroll = () =>
+      tree.root
+        .findAllByType(FlatList)
+        .find(node => node.props.testID === 'reader-scroll-view')!;
     await act(() =>
       scroll().props.onScroll({ nativeEvent: { contentOffset: { y: 0 } } }),
     );
@@ -1301,7 +1307,10 @@ describe('ReaderScreen paging interactions', () => {
 
   it('rejects an old scroll container and its throttled callback after changing chapters', async () => {
     await mount(0, false, undefined, { pageMode: 'scroll' });
-    const scroll = () => tree.root.findByType(ScrollView);
+    const scroll = () =>
+      tree.root
+        .findAllByType(FlatList)
+        .find(node => node.props.testID === 'reader-scroll-view')!;
     await act(() => {
       scroll().props.onLayout({ nativeEvent: { layout: { height: 600 } } });
       scroll().props.onContentSizeChange(300, 5000);
@@ -1333,7 +1342,7 @@ describe('ReaderScreen paging interactions', () => {
     await mount(0, false, undefined, { pageMode: 'scroll' });
     const scroll = () =>
       tree.root
-        .findAllByType(ScrollView)
+        .findAllByType(FlatList)
         .find(node => node.props.testID === 'reader-scroll-view')!;
     await act(() => {
       scroll().props.onLayout({ nativeEvent: { layout: { height: 600 } } });
@@ -1349,9 +1358,11 @@ describe('ReaderScreen paging interactions', () => {
         .findAllByProps({ accessibilityLabel: '目录' })[0]
         .props.onPress(),
     );
-    const directory = tree.root.findByType(FlatList).props;
+    const directory = tree.root
+      .findAllByType(FlatList)
+      .find(node => node.props.testID === 'reader-toc-list')!.props;
     await act(() =>
-      directory.renderItem({ item: directory.data[1] }).props.onPress(),
+      directory.renderItem({ item: directory.data[1] }).props.onSelect(1),
     );
     const position = Math.round(Array.from(body.replace(/\n/g, '')).length / 2);
     expect(store.get(booksAtom)[0].readingRecords?.[0].position).toBe(position);
@@ -1385,7 +1396,10 @@ describe('ReaderScreen paging interactions', () => {
 
   it('saves the latest scroll offset synchronously when leaving before the throttle expires', async () => {
     await mount(0, false, undefined, { pageMode: 'scroll' });
-    const scroll = () => tree.root.findByType(ScrollView);
+    const scroll = () =>
+      tree.root
+        .findAllByType(FlatList)
+        .find(node => node.props.testID === 'reader-scroll-view')!;
     await act(() => {
       scroll().props.onLayout({ nativeEvent: { layout: { height: 600 } } });
       scroll().props.onContentSizeChange(300, 5000);
@@ -1411,7 +1425,10 @@ describe('ReaderScreen paging interactions', () => {
       });
     try {
       await mount(0, false, undefined, { pageMode: 'scroll' });
-      const scroll = () => tree.root.findByType(ScrollView);
+      const scroll = () =>
+      tree.root
+        .findAllByType(FlatList)
+        .find(node => node.props.testID === 'reader-scroll-view')!;
       await act(() => {
         scroll().props.onLayout({ nativeEvent: { layout: { height: 600 } } });
         scroll().props.onContentSizeChange(300, 5000);

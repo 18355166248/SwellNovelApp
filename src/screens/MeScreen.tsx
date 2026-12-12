@@ -63,7 +63,10 @@ export default function MeScreen({
   settings?: boolean;
   webDavPage?: boolean;
 }) {
-  const { theme, themeMode, setThemeMode } = useTheme();
+  const { theme, isDarkMode, themeMode, setThemeMode } = useTheme();
+  const settingIconBg = isDarkMode
+    ? 'rgba(255,255,255,.08)'
+    : 'rgba(0,0,0,.04)';
   const navigation = useNavigation<NavigationProp>();
   const books = useAllBooks();
   const journals = useAtomValue(journalsAtom);
@@ -579,7 +582,7 @@ export default function MeScreen({
             theme.shadows.sm,
           ]}
         >
-          <View style={styles.settingIcon}>
+          <View style={[styles.settingIcon, { backgroundColor: settingIconBg }]}>
             <Icon
               family="feather"
               name="edit-3"
@@ -616,7 +619,7 @@ export default function MeScreen({
           ]}
           onPress={() => navigation.navigate('Settings')}
         >
-          <View style={styles.settingIcon}>
+          <View style={[styles.settingIcon, { backgroundColor: settingIconBg }]}>
             <Icon name="settings" size={20} color={theme.colors.text} />
           </View>
           <View style={styles.settingInfo}>
@@ -831,7 +834,7 @@ export default function MeScreen({
               style={styles.cloudMenu}
               onPress={() => navigation.navigate('WebDavBackup')}
             >
-              <View style={styles.settingIcon}>
+              <View style={[styles.settingIcon, { backgroundColor: settingIconBg }]}>
                 <Icon name="cloud" size={20} color={theme.colors.text} />
               </View>
               <View style={styles.settingInfo}>
@@ -1103,10 +1106,16 @@ export default function MeScreen({
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="打开缓存管理"
-            style={styles.cloudMenu}
+            style={[
+              styles.cloudMenu,
+              {
+                borderBottomWidth: StyleSheet.hairlineWidth,
+                borderBottomColor: theme.colors.border,
+              },
+            ]}
             onPress={() => navigation.navigate('CacheManagement')}
           >
-            <View style={styles.settingIcon}>
+            <View style={[styles.settingIcon, { backgroundColor: settingIconBg }]}>
               <Icon name="storage" size={20} color={theme.colors.text} />
             </View>
             <View style={styles.settingInfo}>
@@ -1134,7 +1143,7 @@ export default function MeScreen({
             style={styles.cloudMenu}
             onPress={() => navigation.navigate('RecycleBin')}
           >
-            <View style={styles.settingIcon}>
+            <View style={[styles.settingIcon, { backgroundColor: settingIconBg }]}>
               <Icon name="delete-outline" size={20} color={theme.colors.text} />
             </View>
             <View style={styles.settingInfo}>
@@ -1178,7 +1187,7 @@ export default function MeScreen({
             ]}
           >
             <View style={styles.themeSettingHeader}>
-              <View style={styles.settingIcon}>
+              <View style={[styles.settingIcon, { backgroundColor: settingIconBg }]}>
                 <Icon name="dark-mode" size={18} color={theme.colors.text} />
               </View>
               <View style={styles.settingInfo}>
@@ -1523,9 +1532,13 @@ function SettingRow({
   subColor: string;
   right?: React.ReactNode;
 }) {
+  const { isDarkMode } = useTheme();
+  const settingIconBg = isDarkMode
+    ? 'rgba(255,255,255,.08)'
+    : 'rgba(0,0,0,.04)';
   return (
     <View style={[styles.settingRow, { borderBottomColor: borderColor }]}>
-      <View style={styles.settingIcon}>
+      <View style={[styles.settingIcon, { backgroundColor: settingIconBg }]}>
         <Icon name={icon} size={18} color={textColor} />
       </View>
       <View style={styles.settingInfo}>
@@ -1855,7 +1868,6 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'rgba(0,0,0,.04)',
   },
   settingInfo: { flex: 1, marginLeft: 12, marginRight: 12 },
   settingTitle: { fontSize: 14, fontWeight: '500' },

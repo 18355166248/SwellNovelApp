@@ -4,12 +4,15 @@ import { useAtomValue } from 'jotai';
 import {
   ActivityIndicator,
   Alert,
-  View,
-  StyleSheet,
-  ScrollView,
-  Pressable,
+  FlatList,
+  Modal,
   Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
   TextInput,
+  useWindowDimensions,
+  View,
 } from 'react-native';
 import { useTheme } from '../theme/ThemeContext';
 import { Text, Icon, BookCover, BOOK_COVER_ASPECT_RATIO } from '../components';
@@ -81,8 +84,219 @@ function isToday(timestamp?: number) {
   );
 }
 
+type ShelfGridItem = { kind: 'book'; book: Book } | { kind: 'add' };
+
+type BookshelfItemProps = {
+  book: Book;
+  width?: number;
+  selectionMode: boolean;
+  selected: boolean;
+  isDarkMode: boolean;
+  theme: ReturnType<typeof useTheme>['theme'];
+  onPress: (book: Book) => void;
+  onLongPress: (book: Book) => void;
+};
+
+const BookshelfGridCard = React.memo(function BookshelfGridCard({
+  book: b,
+  width,
+  selectionMode,
+  selected,
+  theme,
+  onPress,
+  onLongPress,
+}: BookshelfItemProps) {
+  const badge =
+    (b.unreadUpdates || 0) > 0
+      ? {
+          label: `更新 ${b.unreadUpdates}`,
+          color: theme.colors.accent,
+        }
+      : b.progress >= 100
+      ? { label: '已读完', color: theme.colors.gold }
+      : b.fileFormat === 'txt'
+      ? { label: '导入', color: theme.colors.accent }
+      : null;
+
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={bookAccessibilityLabel(b)}
+      accessibilityHint={
+        selectionMode
+          ? '双击切换选择状态'
+          : '双击打开书籍，长按打开操作菜单'
+      }
+      accessibilityState={selectionMode ? { selected } : undefined}
+      style={({ pressed }) => [
+        styles.gridItem,
+        width != null ? { width } : null,
+        pressed ? { opacity: 0.78 } : null,
+      ]}
+      onPress={() => onPress(b)}
+      onLongPress={() => onLongPress(b)}
+      delayLongPress={350}
+    >
+      <View style={[styles.shelfCard, theme.shadows.sm]}>
+        <BookCover
+          id={b.id}
+          uri={b.cover}
+          title={b.title}
+          author={b.author}
+          style={styles.gridCover}
+        />
+        <View
+          style={[
+            styles.coverProgress,
+            {
+              backgroundColor: theme.colors.surface,
+              borderTopColor: theme.colors.border,
+            },
+          ]}
+        >
+          <View style={styles.coverProgressRow}>
+            <Text
+              style={[
+                styles.coverProgressText,
+                { color: theme.colors.textSecondary },
+              ]}
+              numberOfLines={1}
+              maxFontSizeMultiplier={1}
+            >
+              读至 {Math.round(b.progress)}%
+            </Text>
+            {badge && (
+              <Text
+                style={[styles.badgeText, { color: badge.color }]}
+                numberOfLines={1}
+                maxFontSizeMultiplier={1}
+              >
+                {badge.label}
+              </Text>
+            )}
+          </View>
+          <View
+            style={[
+              styles.coverProgressTrack,
+              { backgroundColor: theme.colors.border },
+            ]}
+          >
+            <View
+              style={[
+                styles.coverProgressFill,
+                {
+                  backgroundColor: theme.colors.accent,
+                  width: `${Math.max(0, Math.min(100, b.progress))}%`,
+                },
+              ]}
+            />
+          </View>
+        </View>
+      </View>
+      <Text
+        numberOfLines={2}
+        style={[styles.gridBookTitle, { color: theme.colors.text }]}
+      >
+        {b.title}
+      </Text>
+      <Text
+        numberOfLines={1}
+        style={[styles.gridBookAuthor, { color: theme.colors.textSecondary }]}
+      >
+        {b.author || '作者未知'}
+      </Text>
+      {selectionMode ? (
+        <View
+          style={[
+            styles.selectionBadge,
+            {
+              backgroundColor: selected
+                ? theme.colors.accentDark
+                : theme.colors.surface,
+              borderColor: selected
+                ? theme.colors.accentDark
+                : theme.colors.textSecondary,
+            },
+          ]}
+        >
+          {selected && (
+            <Icon family="feather" name="check" size={15} color="#fff" />
+          )}
+        </View>
+      ) : null}
+    </Pressable>
+  );
+});
+
+const BookshelfListRow = React.memo(function BookshelfListRow({
+  book: b,
+  selectionMode,
+  selected,
+  isDarkMode,
+  theme,
+  onPress,
+  onLongPress,
+}: BookshelfItemProps) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={bookAccessibilityLabel(b)}
+      accessibilityHint={
+        selectionMode
+          ? '双击切换选择状态'
+          : '双击打开书籍，长按打开操作菜单'
+      }
+      accessibilityState={selectionMode ? { selected } : undefined}
+      style={({ pressed }) => [
+        styles.listItem,
+        {
+          borderBottomColor: theme.colors.border,
+          backgroundColor: pressed
+            ? isDarkMode
+              ? 'rgba(255,255,255,0.05)'
+              : 'rgba(0,0,0,0.03)'
+            : 'transparent',
+        },
+      ]}
+      onPress={() => onPress(b)}
+      onLongPress={() => onLongPress(b)}
+      delayLongPress={350}
+    >
+      <BookCover
+        id={b.id}
+        uri={b.cover}
+        title={b.title}
+        author={b.author}
+        compact
+        style={styles.listCover}
+      />
+      <View style={styles.listInfo}>
+        <Text variant="h3" numberOfLines={1}>
+          {b.title}
+        </Text>
+        <Text
+          variant="caption"
+          color="textSecondary"
+          style={{ marginTop: 4 }}
+        >
+          {b.author} · 已读 {b.progress}%
+        </Text>
+      </View>
+      {selectionMode ? (
+        <Icon
+          family="feather"
+          name={selected ? 'check-circle' : 'circle'}
+          size={21}
+          color={selected ? theme.colors.accentDark : theme.colors.textSecondary}
+        />
+      ) : null}
+    </Pressable>
+  );
+});
+
 export default function BookshelfScreen() {
-  const { theme } = useTheme();
+  const { theme, isDarkMode } = useTheme();
+  const { width: winWidth } = useWindowDimensions();
   const navigation = useNavigation<NavigationProp>();
   const books = useAllBooks();
   const addBook = useAddBook();
@@ -94,7 +308,13 @@ export default function BookshelfScreen() {
   const [pendingDeleteIds, setPendingDeleteIds] = React.useState<
     string[] | null
   >(null);
+  const [actionBook, setActionBook] = React.useState<Book | null>(null);
   const [selectionMode, setSelectionMode] = React.useState(false);
+
+  const selectedBookIdSet = React.useMemo(
+    () => new Set(selectedBookIds),
+    [selectedBookIds],
+  );
 
   const toggleSelection = React.useCallback((bookId: string) => {
     setSelectedBookIds(ids =>
@@ -244,17 +464,132 @@ export default function BookshelfScreen() {
     }
   }, [automaticCheck.result]);
 
+  const gridColumns = winWidth >= 840 ? 5 : winWidth >= 560 ? 4 : 3;
+  const gridGap = 12;
+  const gridItemWidth = Math.floor(
+    (Math.max(winWidth, 280) - 40 - gridGap * (gridColumns - 1)) / gridColumns,
+  );
+
+  const shelfData = React.useMemo<ShelfGridItem[]>(() => {
+    if ((books.length === 0 && !hasActiveShelfFilters) || shown.length === 0) {
+      return [];
+    }
+    const items: ShelfGridItem[] = shown.map(book => ({
+      kind: 'book',
+      book,
+    }));
+    if (gridView && !selectionMode) {
+      items.push({ kind: 'add' });
+    }
+    return items;
+  }, [books.length, gridView, hasActiveShelfFilters, selectionMode, shown]);
+
+  const handleBookPress = React.useCallback(
+    (book: Book) => {
+      if (selectionMode) {
+        toggleSelection(book.id);
+      } else {
+        navigation.navigate('BookDetail', { bookId: book.id });
+      }
+    },
+    [navigation, selectionMode, toggleSelection],
+  );
+
+  const handleBookLongPress = React.useCallback(
+    (book: Book) => {
+      if (selectionMode) {
+        toggleSelection(book.id);
+      } else {
+        setActionBook(book);
+      }
+    },
+    [selectionMode, toggleSelection],
+  );
+
+  const renderShelfItem = React.useCallback(
+    ({ item }: { item: ShelfGridItem }) => {
+      if (item.kind === 'add') {
+        return (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="去搜书"
+            style={({ pressed }) => [
+              styles.gridItem,
+              { width: gridItemWidth },
+              pressed ? { opacity: 0.72 } : null,
+            ]}
+            onPress={openBookFinder}
+          >
+            <View style={[styles.addTile, { borderColor: theme.colors.border }]}>
+              <View style={styles.cover} />
+              <View style={styles.addTileFooter} />
+              <View style={styles.addTileContent}>
+                <Icon
+                  name="add"
+                  size={26}
+                  color={theme.colors.textSecondary}
+                  style={styles.addTileIcon}
+                />
+                <Text
+                  variant="caption"
+                  color="textSecondary"
+                  style={styles.addTileText}
+                >
+                  去搜书
+                </Text>
+              </View>
+            </View>
+          </Pressable>
+        );
+      }
+      const { book } = item;
+      const selected = selectedBookIdSet.has(book.id);
+      if (gridView) {
+        return (
+          <BookshelfGridCard
+            book={book}
+            width={gridItemWidth}
+            selectionMode={selectionMode}
+            selected={selected}
+            isDarkMode={isDarkMode}
+            theme={theme}
+            onPress={handleBookPress}
+            onLongPress={handleBookLongPress}
+          />
+        );
+      }
+      return (
+        <View style={styles.listItemWrap}>
+          <BookshelfListRow
+            book={book}
+            selectionMode={selectionMode}
+            selected={selected}
+            isDarkMode={isDarkMode}
+            theme={theme}
+            onPress={handleBookPress}
+            onLongPress={handleBookLongPress}
+          />
+        </View>
+      );
+    },
+    [
+      gridItemWidth,
+      gridView,
+      handleBookLongPress,
+      handleBookPress,
+      isDarkMode,
+      openBookFinder,
+      selectedBookIdSet,
+      selectionMode,
+      theme,
+    ],
+  );
+
   return (
     <View
       style={[styles.container, { backgroundColor: theme.colors.background }]}
     >
-      <ScrollView
-        style={styles.scroll}
-        contentContainerStyle={styles.scrollContent}
-        keyboardShouldPersistTaps="handled"
-        showsVerticalScrollIndicator={false}
-      >
-        <View style={styles.headerRow}>
+      <View style={styles.headerRow}>
           <View style={styles.headerCopy}>
             <Text style={[styles.title, { color: theme.colors.text }]}>
               {selectionMode ? '书架管理' : '书架'}
@@ -394,500 +729,299 @@ export default function BookshelfScreen() {
               </Pressable>
             ) : null}
           </View>
+      </View>
+
+      {shelfSearchOpen ? (
+        <View
+          style={[
+            styles.shelfSearch,
+            {
+              backgroundColor: theme.colors.surface,
+              borderColor: theme.colors.border,
+            },
+          ]}
+        >
+          <Icon name="search" size={17} color={theme.colors.textSecondary} />
+          <TextInput
+            accessibilityLabel="搜索书架"
+            value={shelfQuery}
+            onChangeText={setShelfQuery}
+            placeholder="在书架中搜索书名、作者"
+            placeholderTextColor={theme.colors.textSecondary}
+            autoFocus
+            style={[styles.shelfSearchInput, { color: theme.colors.text }]}
+          />
+          {shelfQuery ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="清除书架搜索关键词"
+              onPress={() => setShelfQuery('')}
+              hitSlop={8}
+              style={styles.searchClearButton}
+            >
+              <Icon
+                name="close"
+                size={17}
+                color={theme.colors.textSecondary}
+              />
+            </Pressable>
+          ) : null}
         </View>
+      ) : null}
 
-        {!selectionMode && (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="打开阅读手记，按书和年份回顾"
-            onPress={() => navigation.navigate('JournalHome')}
-            style={[
-              styles.journalEntry,
-              { borderBottomColor: theme.colors.border },
-            ]}
-          >
-            <Icon
-              family="feather"
-              name="edit-3"
-              size={18}
-              color={theme.colors.accentDark}
-            />
-            <Text style={styles.journalEntryTitle}>阅读手记</Text>
-            <Text color="textSecondary" style={styles.journalEntryDescription}>
-              按书和年份回顾
-            </Text>
-            <Icon
-              family="feather"
-              name="chevron-right"
-              size={18}
-              color={theme.colors.textSecondary}
-            />
-          </Pressable>
-        )}
-
-        {shelfSearchOpen ? (
-          <View
-            style={[
-              styles.shelfSearch,
-              {
-                backgroundColor: theme.colors.surface,
-                borderColor: theme.colors.border,
-              },
-            ]}
-          >
-            <Icon name="search" size={17} color={theme.colors.textSecondary} />
-            <TextInput
-              accessibilityLabel="搜索书架"
-              value={shelfQuery}
-              onChangeText={setShelfQuery}
-              placeholder="在书架中搜索书名、作者"
-              placeholderTextColor={theme.colors.textSecondary}
-              autoFocus
-              style={[styles.shelfSearchInput, { color: theme.colors.text }]}
-            />
-            {shelfQuery ? (
+      <FlatList
+        key={gridView ? `grid-${gridColumns}` : 'list'}
+        style={styles.scroll}
+        contentContainerStyle={styles.scrollContent}
+        data={shelfData}
+        renderItem={renderShelfItem}
+        keyExtractor={item =>
+          item.kind === 'add' ? 'shelf-add-tile' : item.book.id
+        }
+        numColumns={gridView ? gridColumns : 1}
+        columnWrapperStyle={
+          gridView && gridColumns > 1
+            ? {
+                paddingHorizontal: 20,
+                gap: gridGap,
+                marginBottom: 16,
+              }
+            : undefined
+        }
+        extraData={selectedBookIds}
+        initialNumToRender={12}
+        maxToRenderPerBatch={12}
+        windowSize={7}
+        removeClippedSubviews={Platform.OS !== 'web'}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+        ListHeaderComponent={
+          <View style={styles.listHeaderWrap}>
+            {!selectionMode && (
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="清除书架搜索关键词"
-                onPress={() => setShelfQuery('')}
-                hitSlop={8}
-                style={styles.searchClearButton}
+                accessibilityLabel="打开阅读手记，按书和年份回顾"
+                onPress={() => navigation.navigate('JournalHome')}
+                style={[
+                  styles.journalEntry,
+                  { borderBottomColor: theme.colors.border },
+                ]}
               >
                 <Icon
-                  name="close"
-                  size={17}
+                  family="feather"
+                  name="edit-3"
+                  size={18}
+                  color={theme.colors.accentDark}
+                />
+                <Text style={styles.journalEntryTitle}>阅读手记</Text>
+                <Text color="textSecondary" style={styles.journalEntryDescription}>
+                  按书和年份回顾
+                </Text>
+                <Icon
+                  family="feather"
+                  name="chevron-right"
+                  size={18}
+                  color={theme.colors.textSecondary}
+                />
+              </Pressable>
+            )}
+
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              style={styles.filterRow}
+              contentContainerStyle={{ gap: 8 }}
+            >
+              {FILTERS.map(f => {
+                const on = f === filter;
+                return (
+                  <Pressable
+                    key={f}
+                    accessibilityRole="button"
+                    accessibilityLabel={`筛选：${f}`}
+                    accessibilityState={{ selected: on }}
+                    onPress={() => setFilter(f)}
+                    style={[
+                      styles.filterChip,
+                      {
+                        backgroundColor: on
+                          ? theme.colors.accentDark
+                          : theme.colors.surface,
+                        borderColor: on
+                          ? theme.colors.accentDark
+                          : theme.colors.border,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={{
+                        color: on ? '#fff' : theme.colors.text,
+                        fontSize: 13,
+                        fontWeight: '500',
+                      }}
+                    >
+                      {f}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+
+            {hasActiveShelfFilters && shown.length > 0 ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="清除书架筛选与搜索"
+                onPress={clearShelfFilters}
+                style={styles.clearFiltersButton}
+              >
+                <Icon name="close" size={15} color={theme.colors.accent} />
+                <Text
+                  style={[styles.clearFiltersText, { color: theme.colors.accent }]}
+                >
+                  清除筛选与搜索
+                </Text>
+              </Pressable>
+            ) : null}
+
+            {followedCount > 0 ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={
+                  followChecking || automaticCheck.checking
+                    ? '正在检查追更'
+                    : `检查 ${followedCount} 本追更书`
+                }
+                accessibilityState={{
+                  disabled: followChecking || automaticCheck.checking,
+                  busy: followChecking || automaticCheck.checking,
+                }}
+                onPress={onCheckFollowed}
+                disabled={followChecking || automaticCheck.checking}
+                style={[
+                  styles.followBar,
+                  {
+                    backgroundColor: theme.colors.surface,
+                    borderColor: theme.colors.border,
+                  },
+                ]}
+              >
+                <Icon
+                  name="notifications-active"
+                  size={18}
+                  color={theme.colors.accentDark}
+                />
+                <Text style={[styles.followText, { color: theme.colors.text }]}>
+                  {followChecking || automaticCheck.checking
+                    ? '正在检查追更…'
+                    : unreadUpdates > 0
+                    ? `追更更新：${unreadUpdates} 章`
+                    : `检查 ${followedCount} 本追更书`}
+                </Text>
+                <Icon
+                  name="chevron-right"
+                  size={18}
                   color={theme.colors.textSecondary}
                 />
               </Pressable>
             ) : null}
-          </View>
-        ) : null}
-
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          style={styles.filterRow}
-          contentContainerStyle={{ gap: 8 }}
-        >
-          {FILTERS.map(f => {
-            const on = f === filter;
-            return (
-              <Pressable
-                key={f}
-                accessibilityRole="button"
-                accessibilityLabel={`筛选：${f}`}
-                accessibilityState={{ selected: on }}
-                onPress={() => setFilter(f)}
+            {followMessage ? (
+              <Text
                 style={[
-                  styles.filterChip,
-                  {
-                    backgroundColor: on
-                      ? theme.colors.accentDark
-                      : theme.colors.surface,
-                    borderColor: on
-                      ? theme.colors.accentDark
-                      : theme.colors.border,
-                  },
+                  styles.followMessage,
+                  { color: theme.colors.textSecondary },
+                ]}
+              >
+                {followMessage}
+              </Text>
+            ) : null}
+          </View>
+        }
+        ListEmptyComponent={
+          books.length === 0 && !hasActiveShelfFilters ? (
+            <View style={styles.empty}>
+              <Icon
+                name="menu-book"
+                size={40}
+                color={theme.colors.textSecondary}
+              />
+              <Text
+                variant="body"
+                color="textSecondary"
+                style={{ marginTop: 12, marginBottom: 20 }}
+              >
+                书架空空如也，先去搜一本喜欢的书
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="去搜书"
+                onPress={openBookFinder}
+                style={[
+                  styles.emptyImportBtn,
+                  { backgroundColor: theme.colors.accentDark },
                 ]}
               >
                 <Text
                   style={{
-                    color: on ? '#fff' : theme.colors.text,
-                    fontSize: 13,
-                    fontWeight: '500',
+                    color: '#fff',
+                    fontWeight: Platform.select({ ios: '600', android: 'bold' }),
+                    fontSize: 14,
                   }}
                 >
-                  {f}
+                  去搜书
                 </Text>
               </Pressable>
-            );
-          })}
-        </ScrollView>
-
-        {hasActiveShelfFilters && shown.length > 0 ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="清除书架筛选与搜索"
-            onPress={clearShelfFilters}
-            style={styles.clearFiltersButton}
-          >
-            <Icon name="close" size={15} color={theme.colors.accent} />
-            <Text
-              style={[styles.clearFiltersText, { color: theme.colors.accent }]}
-            >
-              清除筛选与搜索
-            </Text>
-          </Pressable>
-        ) : null}
-
-        {followedCount > 0 ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={
-              followChecking || automaticCheck.checking
-                ? '正在检查追更'
-                : `检查 ${followedCount} 本追更书`
-            }
-            accessibilityState={{
-              disabled: followChecking || automaticCheck.checking,
-              busy: followChecking || automaticCheck.checking,
-            }}
-            onPress={onCheckFollowed}
-            disabled={followChecking || automaticCheck.checking}
-            style={[
-              styles.followBar,
-              {
-                backgroundColor: theme.colors.surface,
-                borderColor: theme.colors.border,
-              },
-            ]}
-          >
-            <Icon
-              name="notifications-active"
-              size={18}
-              color={theme.colors.accentDark}
-            />
-            <Text style={[styles.followText, { color: theme.colors.text }]}>
-              {followChecking || automaticCheck.checking
-                ? '正在检查追更…'
-                : unreadUpdates > 0
-                ? `追更更新：${unreadUpdates} 章`
-                : `检查 ${followedCount} 本追更书`}
-            </Text>
-            <Icon
-              name="chevron-right"
-              size={18}
-              color={theme.colors.textSecondary}
-            />
-          </Pressable>
-        ) : null}
-        {followMessage ? (
-          <Text
-            style={[
-              styles.followMessage,
-              { color: theme.colors.textSecondary },
-            ]}
-          >
-            {followMessage}
-          </Text>
-        ) : null}
-
-        {books.length === 0 && !hasActiveShelfFilters ? (
-          <View style={styles.empty}>
-            <Icon
-              name="menu-book"
-              size={40}
-              color={theme.colors.textSecondary}
-            />
-            <Text
-              variant="body"
-              color="textSecondary"
-              style={{ marginTop: 12, marginBottom: 20 }}
-            >
-              书架空空如也，先去搜一本喜欢的书
-            </Text>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="去搜书"
-              onPress={openBookFinder}
-              style={[
-                styles.emptyImportBtn,
-                { backgroundColor: theme.colors.accentDark },
-              ]}
-            >
-              <Text
-                style={{
-                  color: '#fff',
-                  fontWeight: Platform.select({ ios: '600', android: 'bold' }),
-                  fontSize: 14,
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="导入本地 TXT"
+                accessibilityState={{
+                  disabled: importState.active,
+                  busy: importState.active,
                 }}
+                onPress={handleImportTxt}
+                disabled={importState.active}
+                style={styles.emptySecondaryImport}
               >
-                去搜书
-              </Text>
-            </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="导入本地 TXT"
-              accessibilityState={{
-                disabled: importState.active,
-                busy: importState.active,
-              }}
-              onPress={handleImportTxt}
-              disabled={importState.active}
-              style={styles.emptySecondaryImport}
-            >
-              <Text style={{ color: theme.colors.accent, fontSize: 13.5 }}>
-                导入本地 TXT
-              </Text>
-            </Pressable>
-          </View>
-        ) : shown.length === 0 ? (
-          <View style={styles.emptyFiltered}>
-            <Icon
-              name="search-off"
-              size={32}
-              color={theme.colors.textSecondary}
-            />
-            <Text
-              variant="body"
-              color="textSecondary"
-              style={{ marginTop: 10 }}
-            >
-              {filteredEmptyMessage}
-            </Text>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="清除书架筛选与搜索"
-              onPress={clearShelfFilters}
-              style={[
-                styles.emptyClearButton,
-                { borderColor: theme.colors.border },
-              ]}
-            >
-              <Icon name="close" size={16} color={theme.colors.accent} />
+                <Text style={{ color: theme.colors.accent, fontSize: 13.5 }}>
+                  导入本地 TXT
+                </Text>
+              </Pressable>
+            </View>
+          ) : (
+            <View style={styles.emptyFiltered}>
+              <Icon
+                name="search-off"
+                size={32}
+                color={theme.colors.textSecondary}
+              />
               <Text
-                style={[styles.emptyClearText, { color: theme.colors.accent }]}
+                variant="body"
+                color="textSecondary"
+                style={{ marginTop: 10 }}
               >
-                清除筛选与搜索
+                {filteredEmptyMessage}
               </Text>
-            </Pressable>
-          </View>
-        ) : gridView ? (
-          <View style={styles.grid}>
-            {shown.map(b => {
-              const badge =
-                (b.unreadUpdates || 0) > 0
-                  ? {
-                      label: `更新 ${b.unreadUpdates}`,
-                      color: theme.colors.accent,
-                    }
-                  : b.progress >= 100
-                  ? { label: '已读完', color: theme.colors.gold }
-                  : b.fileFormat === 'txt'
-                  ? { label: '导入', color: theme.colors.accent }
-                  : null;
-              return (
-                <Pressable
-                  key={b.id}
-                  accessibilityRole="button"
-                  accessibilityLabel={bookAccessibilityLabel(b)}
-                  accessibilityHint={
-                    selectionMode
-                      ? '双击切换选择状态'
-                      : '双击打开书籍，长按进入多选'
-                  }
-                  accessibilityState={
-                    selectionMode
-                      ? { selected: selectedBookIds.includes(b.id) }
-                      : undefined
-                  }
-                  style={styles.gridItem}
-                  onPress={() =>
-                    selectionMode
-                      ? toggleSelection(b.id)
-                      : navigation.navigate('BookDetail', { bookId: b.id })
-                  }
-                  onLongPress={() => enterSelection(b.id)}
-                  delayLongPress={350}
-                >
-                  <View style={[styles.shelfCard, theme.shadows.sm]}>
-                    <BookCover
-                      id={b.id}
-                      uri={b.cover}
-                      title={b.title}
-                      author={b.author}
-                      style={styles.gridCover}
-                    />
-                    <View
-                      style={[
-                        styles.coverProgress,
-                        {
-                          backgroundColor: theme.colors.surface,
-                          borderTopColor: theme.colors.border,
-                        },
-                      ]}
-                    >
-                      <View style={styles.coverProgressRow}>
-                        <Text
-                          style={[
-                            styles.coverProgressText,
-                            { color: theme.colors.textSecondary },
-                          ]}
-                          numberOfLines={1}
-                          maxFontSizeMultiplier={1}
-                        >
-                          读至 {Math.round(b.progress)}%
-                        </Text>
-                        {badge && (
-                          <Text
-                            style={[styles.badgeText, { color: badge.color }]}
-                            numberOfLines={1}
-                            maxFontSizeMultiplier={1}
-                          >
-                            {badge.label}
-                          </Text>
-                        )}
-                      </View>
-                      <View
-                        style={[
-                          styles.coverProgressTrack,
-                          { backgroundColor: theme.colors.border },
-                        ]}
-                      >
-                        <View
-                          style={[
-                            styles.coverProgressFill,
-                            {
-                              backgroundColor: theme.colors.accent,
-                              width: `${Math.max(
-                                0,
-                                Math.min(100, b.progress),
-                              )}%`,
-                            },
-                          ]}
-                        />
-                      </View>
-                    </View>
-                  </View>
-                  <Text
-                    numberOfLines={2}
-                    style={[styles.gridBookTitle, { color: theme.colors.text }]}
-                  >
-                    {b.title}
-                  </Text>
-                  <Text
-                    numberOfLines={1}
-                    style={[
-                      styles.gridBookAuthor,
-                      { color: theme.colors.textSecondary },
-                    ]}
-                  >
-                    {b.author || '作者未知'}
-                  </Text>
-                  {selectionMode ? (
-                    <View
-                      style={[
-                        styles.selectionBadge,
-                        {
-                          backgroundColor: selectedBookIds.includes(b.id)
-                            ? theme.colors.accentDark
-                            : theme.colors.surface,
-                          borderColor: selectedBookIds.includes(b.id)
-                            ? theme.colors.accentDark
-                            : theme.colors.textSecondary,
-                        },
-                      ]}
-                    >
-                      {selectedBookIds.includes(b.id) && (
-                        <Icon
-                          family="feather"
-                          name="check"
-                          size={15}
-                          color="#fff"
-                        />
-                      )}
-                    </View>
-                  ) : null}
-                </Pressable>
-              );
-            })}
-            {!selectionMode ? (
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="去搜书"
-                style={styles.gridItem}
-                onPress={openBookFinder}
-              >
-                <View
-                  style={[styles.addTile, { borderColor: theme.colors.border }]}
-                >
-                  <View style={styles.cover} />
-                  <View style={styles.addTileFooter} />
-                  <View style={styles.addTileContent}>
-                    <Icon
-                      name="add"
-                      size={26}
-                      color={theme.colors.textSecondary}
-                      style={styles.addTileIcon}
-                    />
-                    <Text
-                      variant="caption"
-                      color="textSecondary"
-                      style={styles.addTileText}
-                    >
-                      去搜书
-                    </Text>
-                  </View>
-                </View>
-              </Pressable>
-            ) : null}
-          </View>
-        ) : (
-          <View style={styles.list}>
-            {shown.map(b => (
-              <Pressable
-                key={b.id}
-                accessibilityRole="button"
-                accessibilityLabel={bookAccessibilityLabel(b)}
-                accessibilityHint={
-                  selectionMode
-                    ? '双击切换选择状态'
-                    : '双击打开书籍，长按进入多选'
-                }
-                accessibilityState={
-                  selectionMode
-                    ? { selected: selectedBookIds.includes(b.id) }
-                    : undefined
-                }
+                accessibilityLabel="清除书架筛选与搜索"
+                onPress={clearShelfFilters}
                 style={[
-                  styles.listItem,
-                  { borderBottomColor: theme.colors.border },
+                  styles.emptyClearButton,
+                  { borderColor: theme.colors.border },
                 ]}
-                onPress={() =>
-                  selectionMode
-                    ? toggleSelection(b.id)
-                    : navigation.navigate('BookDetail', { bookId: b.id })
-                }
-                onLongPress={() => enterSelection(b.id)}
-                delayLongPress={350}
               >
-                <BookCover
-                  id={b.id}
-                  uri={b.cover}
-                  title={b.title}
-                  author={b.author}
-                  compact
-                  style={styles.listCover}
-                />
-                <View style={styles.listInfo}>
-                  <Text variant="h3" numberOfLines={1}>
-                    {b.title}
-                  </Text>
-                  <Text
-                    variant="caption"
-                    color="textSecondary"
-                    style={{ marginTop: 4 }}
-                  >
-                    {b.author} · 已读 {b.progress}%
-                  </Text>
-                </View>
-                {selectionMode ? (
-                  <Icon
-                    family="feather"
-                    name={
-                      selectedBookIds.includes(b.id) ? 'check-circle' : 'circle'
-                    }
-                    size={21}
-                    color={
-                      selectedBookIds.includes(b.id)
-                        ? theme.colors.accentDark
-                        : theme.colors.textSecondary
-                    }
-                  />
-                ) : null}
+                <Icon name="close" size={16} color={theme.colors.accent} />
+                <Text
+                  style={[styles.emptyClearText, { color: theme.colors.accent }]}
+                >
+                  清除筛选与搜索
+                </Text>
               </Pressable>
-            ))}
-            {!selectionMode ? (
+            </View>
+          )
+        }
+        ListFooterComponent={
+          !gridView && !selectionMode && shown.length > 0 ? (
+            <View style={styles.listFooter}>
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="去搜书"
@@ -897,7 +1031,11 @@ export default function BookshelfScreen() {
                   { borderColor: theme.colors.border },
                 ]}
               >
-                <Icon name="add" size={18} color={theme.colors.textSecondary} />
+                <Icon
+                  name="add"
+                  size={18}
+                  color={theme.colors.textSecondary}
+                />
                 <Text
                   variant="body"
                   color="textSecondary"
@@ -906,8 +1044,6 @@ export default function BookshelfScreen() {
                   去搜书
                 </Text>
               </Pressable>
-            ) : null}
-            {!selectionMode ? (
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="导入本地 TXT"
@@ -923,10 +1059,10 @@ export default function BookshelfScreen() {
                   导入本地 TXT
                 </Text>
               </Pressable>
-            ) : null}
-          </View>
-        )}
-      </ScrollView>
+            </View>
+          ) : null
+        }
+      />
       {selectionMode && (
         <View
           style={[
@@ -991,14 +1127,231 @@ export default function BookshelfScreen() {
           </View>
         </View>
       )}
-      {pendingDeleteIds ? (
-        <View style={styles.deleteBackdrop}>
-          <View
+      <Modal
+        visible={!!actionBook}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setActionBook(null)}
+      >
+        <Pressable
+          style={styles.sheetBackdrop}
+          onPress={() => setActionBook(null)}
+        >
+          <Pressable
+            style={[
+              styles.actionSheet,
+              {
+                backgroundColor: theme.colors.surface,
+                borderColor: theme.colors.border,
+              },
+              theme.shadows.md,
+            ]}
+            onPress={() => {}}
+          >
+            {actionBook ? (
+              <>
+                <View
+                  style={[
+                    styles.actionSheetHeader,
+                    { borderBottomColor: theme.colors.border },
+                  ]}
+                >
+                  <Text
+                    numberOfLines={1}
+                    style={[
+                      styles.actionSheetTitle,
+                      { color: theme.colors.text },
+                    ]}
+                  >
+                    {actionBook.title}
+                  </Text>
+                  <Text
+                    numberOfLines={1}
+                    style={[
+                      styles.actionSheetSub,
+                      { color: theme.colors.textSecondary },
+                    ]}
+                  >
+                    {actionBook.author || '作者未知'} · 已读{' '}
+                    {Math.round(actionBook.progress)}%
+                  </Text>
+                </View>
+
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="继续阅读"
+                  style={({ pressed }) => [
+                    styles.actionSheetItem,
+                    pressed
+                      ? {
+                          backgroundColor: isDarkMode
+                            ? 'rgba(255,255,255,0.06)'
+                            : 'rgba(0,0,0,0.04)',
+                        }
+                      : null,
+                  ]}
+                  onPress={() => {
+                    const targetId = actionBook.id;
+                    setActionBook(null);
+                    navigation.navigate('Reader', { bookId: targetId });
+                  }}
+                >
+                  <Icon
+                    name="menu-book"
+                    size={20}
+                    color={theme.colors.accentDark}
+                  />
+                  <Text
+                    style={[
+                      styles.actionSheetItemText,
+                      { color: theme.colors.text },
+                    ]}
+                  >
+                    继续阅读
+                  </Text>
+                </Pressable>
+
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="查看详情"
+                  style={({ pressed }) => [
+                    styles.actionSheetItem,
+                    pressed
+                      ? {
+                          backgroundColor: isDarkMode
+                            ? 'rgba(255,255,255,0.06)'
+                            : 'rgba(0,0,0,0.04)',
+                        }
+                      : null,
+                  ]}
+                  onPress={() => {
+                    const targetId = actionBook.id;
+                    setActionBook(null);
+                    navigation.navigate('BookDetail', { bookId: targetId });
+                  }}
+                >
+                  <Icon name="info-outline" size={20} color={theme.colors.text} />
+                  <Text
+                    style={[
+                      styles.actionSheetItemText,
+                      { color: theme.colors.text },
+                    ]}
+                  >
+                    查看详情
+                  </Text>
+                </Pressable>
+
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="批量管理"
+                  style={({ pressed }) => [
+                    styles.actionSheetItem,
+                    pressed
+                      ? {
+                          backgroundColor: isDarkMode
+                            ? 'rgba(255,255,255,0.06)'
+                            : 'rgba(0,0,0,0.04)',
+                        }
+                      : null,
+                  ]}
+                  onPress={() => {
+                    const targetId = actionBook.id;
+                    setActionBook(null);
+                    enterSelection(targetId);
+                  }}
+                >
+                  <Icon
+                    family="feather"
+                    name="check-square"
+                    size={19}
+                    color={theme.colors.text}
+                  />
+                  <Text
+                    style={[
+                      styles.actionSheetItemText,
+                      { color: theme.colors.text },
+                    ]}
+                  >
+                    批量管理
+                  </Text>
+                </Pressable>
+
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="移到回收站"
+                  style={({ pressed }) => [
+                    styles.actionSheetItem,
+                    pressed
+                      ? {
+                          backgroundColor: isDarkMode
+                            ? 'rgba(255,255,255,0.06)'
+                            : 'rgba(0,0,0,0.04)',
+                        }
+                      : null,
+                  ]}
+                  onPress={() => {
+                    const targetId = actionBook.id;
+                    setActionBook(null);
+                    setPendingDeleteIds([targetId]);
+                  }}
+                >
+                  <Icon
+                    family="feather"
+                    name="trash-2"
+                    size={19}
+                    color={theme.colors.danger}
+                  />
+                  <Text
+                    style={[
+                      styles.actionSheetItemText,
+                      { color: theme.colors.danger },
+                    ]}
+                  >
+                    移到回收站
+                  </Text>
+                </Pressable>
+
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="取消操作"
+                  style={({ pressed }) => [
+                    styles.actionSheetCancel,
+                    { borderTopColor: theme.colors.border },
+                    pressed ? { opacity: 0.72 } : null,
+                  ]}
+                  onPress={() => setActionBook(null)}
+                >
+                  <Text
+                    style={[
+                      styles.actionSheetCancelText,
+                      { color: theme.colors.textSecondary },
+                    ]}
+                  >
+                    取消
+                  </Text>
+                </Pressable>
+              </>
+            ) : null}
+          </Pressable>
+        </Pressable>
+      </Modal>
+      <Modal
+        visible={!!pendingDeleteIds}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setPendingDeleteIds(null)}
+      >
+        <Pressable
+          style={styles.deleteBackdrop}
+          onPress={() => setPendingDeleteIds(null)}
+        >
+          <Pressable
             style={[
               styles.deleteDialog,
               { backgroundColor: theme.colors.surface },
               theme.shadows.md,
             ]}
+            onPress={() => {}}
           >
             <Text style={[styles.deleteTitle, { color: theme.colors.text }]}>
               移到回收站？
@@ -1009,7 +1362,7 @@ export default function BookshelfScreen() {
                 { color: theme.colors.textSecondary },
               ]}
             >
-              已选的 {pendingDeleteIds.length}{' '}
+              已选的 {pendingDeleteIds?.length ?? 0}{' '}
               本书将移出书架。章节缓存、阅读进度与书签都会保留，可在「我的 -
               回收站」还原。
             </Text>
@@ -1017,39 +1370,51 @@ export default function BookshelfScreen() {
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="取消移到回收站"
-                style={[
+                style={({ pressed }) => [
                   styles.deleteButton,
                   { borderColor: theme.colors.border },
+                  pressed ? { opacity: 0.72 } : null,
                 ]}
                 onPress={() => setPendingDeleteIds(null)}
               >
-                <Icon
-                  family="feather"
-                  name="x"
-                  size={23}
-                  color={theme.colors.text}
-                />
+                <Text
+                  style={[
+                    styles.deleteButtonText,
+                    { color: theme.colors.text },
+                  ]}
+                >
+                  取消
+                </Text>
               </Pressable>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={`将 ${pendingDeleteIds.length} 本书移到回收站`}
-                style={[
+                accessibilityLabel={`将 ${
+                  pendingDeleteIds?.length ?? 0
+                } 本书移到回收站`}
+                style={({ pressed }) => [
                   styles.deleteButton,
-                  { backgroundColor: theme.colors.danger },
+                  {
+                    backgroundColor: theme.colors.danger,
+                    borderColor: theme.colors.danger,
+                  },
+                  pressed ? { opacity: 0.85 } : null,
                 ]}
                 onPress={() => {
+                  if (!pendingDeleteIds) return;
                   pendingDeleteIds.forEach(removeBook);
                   setPendingDeleteIds(null);
                   setSelectedBookIds([]);
                   setSelectionMode(false);
                 }}
               >
-                <Icon family="feather" name="trash-2" size={22} color="#fff" />
+                <Text style={[styles.deleteButtonText, { color: '#fff' }]}>
+                  移到回收站
+                </Text>
               </Pressable>
             </View>
-          </View>
-        </View>
-      ) : null}
+          </Pressable>
+        </Pressable>
+      </Modal>
     </View>
   );
 }
@@ -1059,7 +1424,10 @@ const COVER_FOOTER_HEIGHT = 42;
 const styles = StyleSheet.create({
   container: { flex: 1 },
   scroll: { flex: 1 },
-  scrollContent: { paddingTop: 8, paddingBottom: 24 },
+  scrollContent: { paddingTop: 4, paddingBottom: 28 },
+  listHeaderWrap: { marginBottom: 14 },
+  listItemWrap: { paddingHorizontal: 20 },
+  listFooter: { paddingHorizontal: 20, paddingTop: 4 },
   headerRow: {
     paddingHorizontal: 20,
     paddingTop: 10,
@@ -1201,15 +1569,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
   },
   emptyClearText: { fontSize: 13 },
-  grid: {
-    paddingHorizontal: 20,
-    paddingTop: 14,
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    columnGap: 13,
-    rowGap: 16,
-  },
-  gridItem: { width: '30.5%', position: 'relative' },
+  gridItem: { position: 'relative' },
   shelfCard: { borderRadius: 8, overflow: 'hidden' },
   cover: {
     width: '100%',
@@ -1283,12 +1643,11 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     width: '100%',
   },
-  list: { paddingHorizontal: 20, paddingTop: 10 },
   listItem: {
     flexDirection: 'row',
     alignItems: 'center',
     paddingVertical: 12,
-    borderBottomWidth: 1,
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
   listCover: {
     width: 52,
@@ -1339,13 +1698,45 @@ const styles = StyleSheet.create({
   },
   importHint: { marginTop: 6, textAlign: 'center' },
   deleteBackdrop: {
-    ...StyleSheet.absoluteFillObject,
+    flex: 1,
     alignItems: 'center',
-    backgroundColor: 'rgba(0,0,0,.42)',
+    backgroundColor: 'rgba(0,0,0,.45)',
     justifyContent: 'center',
     padding: 24,
-    zIndex: 20,
   },
+  sheetBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,.45)',
+    justifyContent: 'flex-end',
+    padding: 16,
+  },
+  actionSheet: {
+    borderRadius: 14,
+    borderWidth: StyleSheet.hairlineWidth,
+    overflow: 'hidden',
+  },
+  actionSheetHeader: {
+    paddingHorizontal: 18,
+    paddingVertical: 14,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  actionSheetTitle: { fontSize: 16, fontWeight: '700' },
+  actionSheetSub: { fontSize: 12, marginTop: 3 },
+  actionSheetItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 18,
+    minHeight: 50,
+  },
+  actionSheetItemText: { fontSize: 15, fontWeight: '500' },
+  actionSheetCancel: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: 50,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  actionSheetCancelText: { fontSize: 15, fontWeight: '600' },
   selectionBadge: {
     alignItems: 'center',
     borderRadius: 12,
@@ -1370,10 +1761,11 @@ const styles = StyleSheet.create({
   deleteButton: {
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 6,
+    borderRadius: 8,
     borderWidth: 1,
     flex: 1,
     minHeight: 44,
     paddingVertical: 10,
   },
+  deleteButtonText: { fontSize: 14.5, fontWeight: '600' },
 });

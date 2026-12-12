@@ -390,6 +390,230 @@ function useOverlayTransition(open: boolean, duration = 220) {
   return { mounted, value };
 }
 
+const SCROLL_PARAGRAPH_GROUP_SIZE = 6;
+
+type ScrollParagraphEntry = {
+  index: number;
+  text: string;
+  position: number;
+  length: number;
+};
+
+type ScrollParagraphGroup = {
+  key: string;
+  items: ScrollParagraphEntry[];
+};
+
+const ScrollParagraphGroupRow = React.memo(function ScrollParagraphGroupRow({
+  group,
+  bodyFont,
+  fontSize,
+  lineHeight,
+  paraGap,
+  textColor,
+  isExcerptRange,
+  onToggleToolbar,
+  onTextPress,
+  onExcerptLongPress,
+}: {
+  group: ScrollParagraphGroup;
+  bodyFont: string | undefined;
+  fontSize: number;
+  lineHeight: number;
+  paraGap: number;
+  textColor: string;
+  isExcerptRange: (start: number, end: number) => boolean;
+  onToggleToolbar: () => void;
+  onTextPress: (event: any) => void;
+  onExcerptLongPress: (paragraph: string, position: number) => void;
+}) {
+  return (
+    <Pressable onPress={onToggleToolbar}>
+      {group.items.map(entry => {
+        const highlighted = isExcerptRange(
+          entry.position,
+          entry.position + entry.length,
+        );
+        return (
+          <Text
+            key={entry.index}
+            suppressHighlighting
+            onPress={onTextPress}
+            onLongPress={event => {
+              event.stopPropagation();
+              onExcerptLongPress(entry.text, entry.position);
+            }}
+            style={{
+              fontFamily: bodyFont,
+              fontSize,
+              lineHeight,
+              marginBottom: paraGap,
+              color: textColor,
+              textAlign: 'justify',
+              backgroundColor: highlighted
+                ? 'rgba(202,154,70,.18)'
+                : 'transparent',
+            }}
+          >
+            {'　　' + entry.text}
+          </Text>
+        );
+      })}
+    </Pressable>
+  );
+});
+
+const ReaderBrightnessSlider = React.memo(function ReaderBrightnessSlider({
+  initialLevel,
+  trackBgColor,
+  onCommit,
+}: {
+  initialLevel: number;
+  trackBgColor: string;
+  onCommit: (value: number) => void;
+}) {
+  const [localLevel, setLocalLevel] = React.useState(initialLevel);
+  const latestLevelRef = React.useRef(initialLevel);
+  const trackWRef = React.useRef(0);
+
+  React.useEffect(() => {
+    latestLevelRef.current = initialLevel;
+    setLocalLevel(initialLevel);
+  }, [initialLevel]);
+
+  const previewBrightness = React.useCallback((v: number) => {
+    const clamped = Math.max(0, Math.min(1, v));
+    latestLevelRef.current = clamped;
+    setLocalLevel(clamped);
+    Brightness.setBrightness(clamped);
+    return clamped;
+  }, []);
+
+  const pct = Math.round(localLevel * 100);
+
+  return (
+    <View
+      accessible
+      accessibilityRole="adjustable"
+      accessibilityLabel="阅读亮度"
+      accessibilityValue={{
+        min: 0,
+        max: 100,
+        now: pct,
+        text: `${pct}%`,
+      }}
+      accessibilityActions={[
+        { name: 'increment', label: '提高亮度' },
+        { name: 'decrement', label: '降低亮度' },
+      ]}
+      onAccessibilityAction={event => {
+        const next = previewBrightness(
+          latestLevelRef.current +
+            (event.nativeEvent.actionName === 'increment' ? 0.1 : -0.1),
+        );
+        onCommit(next);
+      }}
+      style={[styles.sliderTrack, { backgroundColor: trackBgColor, height: 5 }]}
+      onLayout={e => {
+        trackWRef.current = e.nativeEvent.layout.width;
+      }}
+      onStartShouldSetResponder={() => true}
+      onMoveShouldSetResponder={() => true}
+      onResponderGrant={e =>
+        previewBrightness(e.nativeEvent.locationX / (trackWRef.current || 1))
+      }
+      onResponderMove={e =>
+        previewBrightness(e.nativeEvent.locationX / (trackWRef.current || 1))
+      }
+      onResponderRelease={() => onCommit(latestLevelRef.current)}
+      onResponderTerminate={() => onCommit(latestLevelRef.current)}
+    >
+      <View
+        style={[
+          styles.sliderFill,
+          {
+            width: `${pct}%`,
+            backgroundColor: NOVEL_GOLD,
+          },
+        ]}
+      />
+      <View style={[styles.sliderThumb, { left: `${pct}%` }]} />
+    </View>
+  );
+});
+
+const ReaderTocRow = React.memo(function ReaderTocRow({
+  chapter,
+  idx,
+  isCur,
+  isCached,
+  isOnline,
+  sheetInk,
+  sheetSub,
+  onSelect,
+}: {
+  chapter: Chapter;
+  idx: number;
+  isCur: boolean;
+  isCached: boolean;
+  isOnline: boolean;
+  sheetInk: string;
+  sheetSub: string;
+  onSelect: (idx: number) => void;
+}) {
+  const title = displayChapterTitle(chapter, idx);
+  return (
+    <Pressable
+      accessibilityRole="button"
+      // 在线列表序号包含公告和上下篇，不能作为原书章号读给 VoiceOver。
+      accessibilityLabel={`${isOnline ? '目录第' : '第'} ${idx + 1} ${
+        isOnline ? '项' : '章'
+      } ${title}${isCached ? '，已缓存' : ''}`}
+      accessibilityState={{
+        selected: isCur,
+      }}
+      onPress={() => onSelect(idx)}
+      style={[
+        styles.chapterRow,
+        {
+          backgroundColor: isCur ? 'rgba(46,107,94,.1)' : 'transparent',
+        },
+      ]}
+    >
+      <Text
+        style={{
+          color: isCur ? NOVEL_ACCENT : sheetSub,
+          fontSize: 12,
+          width: 34,
+        }}
+      >
+        {idx + 1}
+      </Text>
+      <View style={styles.chapterTitleGroup}>
+        <Text
+          numberOfLines={1}
+          style={{
+            flexShrink: 1,
+            fontSize: 13.5,
+            color: isCur ? NOVEL_ACCENT : sheetInk,
+            fontWeight: isCur ? '700' : '400',
+          }}
+        >
+          {title}
+        </Text>
+        {isCached && (
+          <View style={styles.chapterCacheBadge}>
+            <Text style={styles.chapterCacheBadgeText}>已缓存</Text>
+          </View>
+        )}
+      </View>
+      {isCur && (
+        <Text style={{ color: NOVEL_ACCENT, fontSize: 10 }}>在读</Text>
+      )}
+    </Pressable>
+  );
+});
+
 export default function ReaderScreen() {
   const navigation = useNavigation<NavigationProp>();
   const route = useRoute<ReaderRoute>();
@@ -669,12 +893,6 @@ export default function ReaderScreen() {
     // 阅读工具栏被正文点击、翻页或打开其他面板收起时，下拉菜单不能独立悬空。
     if (!isToolbarVisible) setReaderMenuOpen(false);
   }, [isToolbarVisible]);
-  // 目录首次挂载会先渲染列表顶部、再定位当前章；定位完成前锁住条目，避免快速点击误入第一章。
-  const [drawerPositioning, setDrawerPositioning] = React.useState(
-    !!openDrawer,
-  );
-
-  // 工具栏 / 设置面板 / 目录抽屉的进出场过渡。
   const barsTransition = useOverlayTransition(isToolbarVisible);
   const sheetTransition = useOverlayTransition(settingsOpen);
   const backgroundTransition = useOverlayTransition(backgroundOpen);
@@ -724,7 +942,6 @@ export default function ReaderScreen() {
   const [brightnessLevel, setBrightnessLevel] = React.useState(
     settings.brightness ?? 0.5,
   );
-  const brightnessTrackWRef = React.useRef(0);
   React.useEffect(() => {
     if (!Brightness.isSupported) return;
     let active = true;
@@ -746,11 +963,10 @@ export default function ReaderScreen() {
     // 仅在进入/离开阅读器时执行一次。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  const applyBrightness = React.useCallback(
+  const commitBrightness = React.useCallback(
     (v: number) => {
       const clamped = Math.max(0, Math.min(1, v));
       setBrightnessLevel(clamped);
-      Brightness.setBrightness(clamped);
       setBrightness(clamped);
     },
     [setBrightness],
@@ -791,7 +1007,7 @@ export default function ReaderScreen() {
     undefined,
   );
   const flatListRef = React.useRef<FlatList<ReaderPageData>>(null);
-  const scrollViewRef = React.useRef<ScrollView>(null);
+  const scrollViewRef = React.useRef<FlatList<ScrollParagraphGroup>>(null);
   const currentOffsetRef = React.useRef(0);
   // state 用于渲染页码，ref 用于连续手势的同步判定；惯性被下一次拖动打断时，
   // 不能等 React 提交后才知道用户实际已经在哪一页。
@@ -979,22 +1195,12 @@ export default function ReaderScreen() {
     if (drawerList.length === 0) return;
     // 目录不再按搜索词过滤，输入只驱动滚动定位；打开目录时默认把当前阅读章节带到视野中。
     scrollDrawerToIndex(drawerTargetIndex, drawerQuery.trim().length > 0);
-    if (!drawerPositioning) return;
-
-    // 等抽屉动画和列表定位都提交后再放开点击；章节仍在磁盘懒加载时保持锁定。
-    const task = InteractionManager.runAfterInteractions(() => {
-      requestAnimationFrame(() =>
-        requestAnimationFrame(() => setDrawerPositioning(false)),
-      );
-    });
-    return () => task.cancel();
   }, [
     drawerOpen,
     drawerTab,
     drawerTargetIndex,
     drawerQuery,
     drawerList.length,
-    drawerPositioning,
     drawerTransition.mounted,
     scrollDrawerToIndex,
   ]);
@@ -2308,7 +2514,7 @@ export default function ReaderScreen() {
         contentLength: chapterTextLength,
       });
       pendingScrollPositionRef.current = null;
-      scrollViewRef.current?.scrollTo({ y, animated: false });
+      scrollViewRef.current?.scrollToOffset({ offset: y, animated: false });
     });
     return () => cancelAnimationFrame(rafId);
   }, [
@@ -3113,50 +3319,99 @@ export default function ReaderScreen() {
     ],
   );
 
-  const paragraphNodes = React.useMemo(() => {
+  const cachedChapterIdSet = React.useMemo(() => {
+    if (!isOnline) return null;
+    const set = new Set<string>();
+    const sourceName = book?.source?.name;
+    for (const c of chapters) {
+      if (hasUsableChapterContent(c, sourceName)) {
+        set.add(c.id);
+      }
+    }
+    return set;
+  }, [book?.source?.name, chapters, isOnline]);
+
+  const handleTocSelect = React.useCallback(
+    (idx: number) => goToChapter(idx),
+    [goToChapter],
+  );
+
+  const renderTocItem = React.useCallback(
+    ({ item: { c, idx } }: { item: DrawerChapterItem }) => (
+      <ReaderTocRow
+        chapter={c}
+        idx={idx}
+        isCur={idx === chapterIndex}
+        isCached={cachedChapterIdSet ? cachedChapterIdSet.has(c.id) : false}
+        isOnline={isOnline}
+        sheetInk={display.chrome.sheetInk}
+        sheetSub={display.chrome.sheetSub}
+        onSelect={handleTocSelect}
+      />
+    ),
+    [
+      cachedChapterIdSet,
+      chapterIndex,
+      display.chrome.sheetInk,
+      display.chrome.sheetSub,
+      handleTocSelect,
+      isOnline,
+    ],
+  );
+
+  const scrollParagraphGroups = React.useMemo<ScrollParagraphGroup[]>(() => {
+    if (paragraphs.length === 0) return [];
+    const groups: ScrollParagraphGroup[] = [];
     let logicalPosition = 0;
-    return paragraphs.map((p, i) => {
-      const position = logicalPosition;
-      const paragraphLength = countCodePoints(p);
-      logicalPosition += paragraphLength;
-      const highlighted = isExcerptRange(position, position + paragraphLength);
-      return (
-        <Text
-          key={i}
-          // 滚动模式同样只在真正长按后打开摘抄，轻触不显示文字按压效果。
-          suppressHighlighting
-          onPress={handleScrollReaderTextPress}
-          onLongPress={event => {
-            event.stopPropagation();
-            openExcerptDraft(p, position);
-          }}
-          style={{
-            fontFamily: bodyFont,
-            fontSize: display.fontSize,
-            lineHeight: display.fontSize * display.lineHeight,
-            marginBottom: display.paraGap,
-            color: display.theme.text,
-            textAlign: 'justify',
-            backgroundColor: highlighted
-              ? 'rgba(202,154,70,.18)'
-              : 'transparent',
-          }}
-        >
-          {'　　' + p}
-        </Text>
-      );
-    });
-  }, [
-    bodyFont,
-    display.fontSize,
-    display.lineHeight,
-    display.paraGap,
-    display.theme.text,
-    handleScrollReaderTextPress,
-    isExcerptRange,
-    openExcerptDraft,
-    paragraphs,
-  ]);
+    for (let i = 0; i < paragraphs.length; i += SCROLL_PARAGRAPH_GROUP_SIZE) {
+      const items: ScrollParagraphEntry[] = [];
+      for (
+        let j = i;
+        j < Math.min(i + SCROLL_PARAGRAPH_GROUP_SIZE, paragraphs.length);
+        j++
+      ) {
+        const text = paragraphs[j];
+        const length = countCodePoints(text);
+        items.push({
+          index: j,
+          text,
+          position: logicalPosition,
+          length,
+        });
+        logicalPosition += length;
+      }
+      groups.push({ key: `pg-${i}`, items });
+    }
+    return groups;
+  }, [paragraphs]);
+
+  const renderScrollParagraphGroup = React.useCallback(
+    ({ item }: { item: ScrollParagraphGroup }) => (
+      <ScrollParagraphGroupRow
+        group={item}
+        bodyFont={bodyFont}
+        fontSize={display.fontSize}
+        lineHeight={display.fontSize * display.lineHeight}
+        paraGap={display.paraGap}
+        textColor={display.theme.text}
+        isExcerptRange={isExcerptRange}
+        onToggleToolbar={toggleToolbar}
+        onTextPress={handleScrollReaderTextPress}
+        onExcerptLongPress={openExcerptDraft}
+      />
+    ),
+    [
+      bodyFont,
+      display.fontSize,
+      display.lineHeight,
+      display.paraGap,
+      display.theme.text,
+      handleScrollReaderTextPress,
+      isExcerptRange,
+      openExcerptDraft,
+      toggleToolbar,
+    ],
+  );
 
   const handleBack = () => {
     // 阅读页返回必须保持原导航栈语义：从详情进入回详情，从书架进入回书架；无历史栈时再兜底到详情页。
@@ -3357,12 +3612,19 @@ export default function ReaderScreen() {
             />
           </>
         ) : (
-          <ScrollView
+          <FlatList
             // 正文或排版 key 变化时重挂载滚动容器，确保即使新旧内容等高，
             // onLayout 与 onContentSizeChange 也会为新 key 重新提交完整测量。
             key={scrollMeasurementKey}
             testID="reader-scroll-view"
             ref={scrollViewRef}
+            data={scrollParagraphGroups}
+            renderItem={renderScrollParagraphGroup}
+            keyExtractor={item => item.key}
+            initialNumToRender={8}
+            maxToRenderPerBatch={8}
+            windowSize={9}
+            removeClippedSubviews={Platform.OS !== 'web'}
             // 滚动正文必须限制在常驻章节栏与进度栏之间，避免文字滚进灵动岛或叠在页脚上。
             style={[
               StyleSheet.absoluteFill,
@@ -3384,74 +3646,80 @@ export default function ReaderScreen() {
             onScrollEndDrag={flushScrollModeProgress}
             onMomentumScrollEnd={flushScrollModeProgress}
             scrollEventThrottle={120}
-          >
-            <Pressable onPress={toggleToolbar}>
-              <Text
-                style={[
-                  styles.chapterTitle,
-                  {
-                    fontSize: display.titleSize,
-                    lineHeight: chapterTitleLineHeight,
-                    color: display.theme.text,
-                  },
-                ]}
+            ListHeaderComponent={
+              <Pressable
+                testID="reader-scroll-header-pressable"
+                onPress={toggleToolbar}
               >
-                {chapter?.title || book.title}
-              </Text>
-              <Text style={[styles.chapterMeta, { color: display.theme.sub }]}>
-                {book.title} · {book.author}
-              </Text>
-              {paragraphs.length === 0 ? (
-                <Text style={{ color: display.theme.sub, fontSize: 14 }}>
-                  本章暂无内容
-                </Text>
-              ) : (
-                paragraphNodes
-              )}
-              <View
-                style={[
-                  styles.endBlock,
-                  { borderTopColor: display.theme.hair },
-                ]}
-              >
-                <Text style={{ color: display.theme.sub, fontSize: 12 }}>
-                  {chapter?.nextPageUrl ? '本页完' : '本章完'}
-                </Text>
-                <Pressable
-                  onPress={() => {
-                    if (!loadCurrentChapterNextPage()) {
-                      goToChapter(chapterIndex + 1, 'next');
-                    }
-                  }}
-                  disabled={!chapter?.nextPageUrl && chapterIndex >= total - 1}
+                <Text
                   style={[
-                    styles.nextBtn,
+                    styles.chapterTitle,
                     {
-                      borderColor: display.theme.text,
-                      opacity:
-                        !chapter?.nextPageUrl && chapterIndex >= total - 1
-                          ? 0.4
-                          : 1,
+                      fontSize: display.titleSize,
+                      lineHeight: chapterTitleLineHeight,
+                      color: display.theme.text,
                     },
                   ]}
                 >
-                  <Text
-                    style={{
-                      color: display.theme.text,
-                      fontSize: 14,
-                      fontFamily: SERIF_FONT,
-                    }}
-                  >
-                    {chapter?.nextPageUrl
-                      ? '继续本章 · 下一页'
-                      : chapterIndex >= total - 1
-                      ? '已是最新章节'
-                      : `下一章 · ${chapters[chapterIndex + 1]?.title}`}
+                  {chapter?.title || book.title}
+                </Text>
+                <Text style={[styles.chapterMeta, { color: display.theme.sub }]}>
+                  {book.title} · {book.author}
+                </Text>
+                {paragraphs.length === 0 && (
+                  <Text style={{ color: display.theme.sub, fontSize: 14 }}>
+                    本章暂无内容
                   </Text>
-                </Pressable>
-              </View>
-            </Pressable>
-          </ScrollView>
+                )}
+              </Pressable>
+            }
+            ListFooterComponent={
+              <Pressable onPress={toggleToolbar}>
+                <View
+                  style={[
+                    styles.endBlock,
+                    { borderTopColor: display.theme.hair },
+                  ]}
+                >
+                  <Text style={{ color: display.theme.sub, fontSize: 12 }}>
+                    {chapter?.nextPageUrl ? '本页完' : '本章完'}
+                  </Text>
+                  <Pressable
+                    onPress={() => {
+                      if (!loadCurrentChapterNextPage()) {
+                        goToChapter(chapterIndex + 1, 'next');
+                      }
+                    }}
+                    disabled={!chapter?.nextPageUrl && chapterIndex >= total - 1}
+                    style={[
+                      styles.nextBtn,
+                      {
+                        borderColor: display.theme.text,
+                        opacity:
+                          !chapter?.nextPageUrl && chapterIndex >= total - 1
+                            ? 0.4
+                            : 1,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={{
+                        color: display.theme.text,
+                        fontSize: 14,
+                        fontFamily: SERIF_FONT,
+                      }}
+                    >
+                      {chapter?.nextPageUrl
+                        ? '继续本章 · 下一页'
+                        : chapterIndex >= total - 1
+                        ? '已是最新章节'
+                        : `下一章 · ${chapters[chapterIndex + 1]?.title}`}
+                    </Text>
+                  </Pressable>
+                </View>
+              </Pressable>
+            }
+          />
         ))}
 
       {status === 'loading' && (
@@ -3802,7 +4070,6 @@ export default function ReaderScreen() {
             color={display.chrome.ink}
             onPress={() => {
               setDrawerTab('toc');
-              setDrawerPositioning(true);
               setDrawerOpen(true);
               setToolbarVisible(false);
             }}
@@ -3813,7 +4080,6 @@ export default function ReaderScreen() {
             color={display.chrome.ink}
             onPress={() => {
               setDrawerTab('history');
-              setDrawerPositioning(false);
               setDrawerOpen(true);
               setToolbarVisible(false);
             }}
@@ -3931,7 +4197,6 @@ export default function ReaderScreen() {
             setTextSearchInput(keyword);
             setTextSearchQuery(keyword);
             setDrawerTab('search');
-            setDrawerPositioning(false);
             setDrawerOpen(true);
           }}
           onReturnToText={
@@ -3995,66 +4260,11 @@ export default function ReaderScreen() {
                     size={18}
                     color={display.chrome.sheetSub}
                   />
-                  <View
-                    accessible
-                    accessibilityRole="adjustable"
-                    accessibilityLabel="阅读亮度"
-                    accessibilityValue={{
-                      min: 0,
-                      max: 100,
-                      now: Math.round(brightnessLevel * 100),
-                      text: `${Math.round(brightnessLevel * 100)}%`,
-                    }}
-                    accessibilityActions={[
-                      { name: 'increment', label: '提高亮度' },
-                      { name: 'decrement', label: '降低亮度' },
-                    ]}
-                    onAccessibilityAction={event =>
-                      applyBrightness(
-                        brightnessLevel +
-                          (event.nativeEvent.actionName === 'increment'
-                            ? 0.1
-                            : -0.1),
-                      )
-                    }
-                    style={[
-                      styles.sliderTrack,
-                      { backgroundColor: display.chrome.hair, height: 5 },
-                    ]}
-                    onLayout={e => {
-                      brightnessTrackWRef.current = e.nativeEvent.layout.width;
-                    }}
-                    onStartShouldSetResponder={() => true}
-                    onMoveShouldSetResponder={() => true}
-                    onResponderGrant={e =>
-                      applyBrightness(
-                        e.nativeEvent.locationX /
-                          (brightnessTrackWRef.current || 1),
-                      )
-                    }
-                    onResponderMove={e =>
-                      applyBrightness(
-                        e.nativeEvent.locationX /
-                          (brightnessTrackWRef.current || 1),
-                      )
-                    }
-                  >
-                    <View
-                      style={[
-                        styles.sliderFill,
-                        {
-                          width: `${Math.round(brightnessLevel * 100)}%`,
-                          backgroundColor: NOVEL_GOLD,
-                        },
-                      ]}
-                    />
-                    <View
-                      style={[
-                        styles.sliderThumb,
-                        { left: `${Math.round(brightnessLevel * 100)}%` },
-                      ]}
-                    />
-                  </View>
+                  <ReaderBrightnessSlider
+                    initialLevel={brightnessLevel}
+                    trackBgColor={display.chrome.hair}
+                    onCommit={commitBrightness}
+                  />
                 </View>
               )}
 
@@ -5174,6 +5384,7 @@ export default function ReaderScreen() {
             ) : (
               <FlatList
                 key="drawer-table-of-contents"
+                testID="reader-toc-list"
                 ref={drawerTocRef}
                 style={{ flex: 1 }}
                 data={drawerList}
@@ -5199,75 +5410,7 @@ export default function ReaderScreen() {
                   });
                   setTimeout(() => scrollDrawerToIndex(info.index, true), 50);
                 }}
-                renderItem={({ item: { c, idx } }) => {
-                  const isCur = idx === chapterIndex;
-                  const isCached =
-                    isOnline && hasUsableChapterContent(c, book?.source?.name);
-                  return (
-                    <Pressable
-                      disabled={drawerPositioning}
-                      accessibilityRole="button"
-                      // 在线列表序号包含公告和上下篇，不能作为原书章号读给 VoiceOver。
-                      accessibilityLabel={`${isOnline ? '目录第' : '第'} ${
-                        idx + 1
-                      } ${isOnline ? '项' : '章'} ${displayChapterTitle(
-                        c,
-                        idx,
-                      )}${isCached ? '，已缓存' : ''}`}
-                      accessibilityState={{
-                        disabled: drawerPositioning,
-                        selected: isCur,
-                      }}
-                      onPress={() => goToChapter(idx)}
-                      style={[
-                        styles.chapterRow,
-                        {
-                          backgroundColor: isCur
-                            ? 'rgba(46,107,94,.1)'
-                            : 'transparent',
-                          opacity: drawerPositioning ? 0.56 : 1,
-                        },
-                      ]}
-                    >
-                      <Text
-                        style={{
-                          color: isCur ? NOVEL_ACCENT : display.chrome.sheetSub,
-                          fontSize: 12,
-                          width: 34,
-                        }}
-                      >
-                        {idx + 1}
-                      </Text>
-                      <View style={styles.chapterTitleGroup}>
-                        <Text
-                          numberOfLines={1}
-                          style={{
-                            flexShrink: 1,
-                            fontSize: 13.5,
-                            color: isCur
-                              ? NOVEL_ACCENT
-                              : display.chrome.sheetInk,
-                            fontWeight: isCur ? '700' : '400',
-                          }}
-                        >
-                          {displayChapterTitle(c, idx)}
-                        </Text>
-                        {isCached && (
-                          <View style={styles.chapterCacheBadge}>
-                            <Text style={styles.chapterCacheBadgeText}>
-                              已缓存
-                            </Text>
-                          </View>
-                        )}
-                      </View>
-                      {isCur && (
-                        <Text style={{ color: NOVEL_ACCENT, fontSize: 10 }}>
-                          在读
-                        </Text>
-                      )}
-                    </Pressable>
-                  );
-                }}
+                renderItem={renderTocItem}
                 ListFooterComponent={
                   <View
                     style={[

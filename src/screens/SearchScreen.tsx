@@ -1,12 +1,12 @@
 import React from 'react';
 import {
-  View,
-  StyleSheet,
-  ScrollView,
-  Pressable,
-  TextInput,
-  Platform,
+  FlatList,
   Keyboard,
+  Platform,
+  Pressable,
+  StyleSheet,
+  TextInput,
+  View,
 } from 'react-native';
 import { useTheme } from '../theme/ThemeContext';
 import { Text, Icon } from '../components';
@@ -20,7 +20,8 @@ import {
   searchNovels,
   NovelSearchResult,
 } from '../services/search/novelSearch';
-import { isSameOnlineBook } from '../utils/addOnlineBook';
+import { onlineBookImportKey } from '../utils/addOnlineBook';
+import type { Book } from '../store/types/book';
 import { createSearchRequestCoordinator } from './searchRequestCoordinator';
 import { resolveSource } from '../services/source/registry';
 
@@ -30,12 +31,121 @@ function isUrl(value: string) {
   return /^https?:\/\//i.test(value.trim());
 }
 
+const SearchResultRow = React.memo(function SearchResultRow({
+  result,
+  existing,
+  addingThisResult,
+  browserImport,
+  resultDisabled,
+  isFirst,
+  isLast,
+  isDarkMode,
+  theme,
+  onPress,
+}: {
+  result: NovelSearchResult;
+  existing: Book | undefined;
+  addingThisResult: boolean;
+  browserImport: boolean;
+  resultDisabled: boolean;
+  isFirst: boolean;
+  isLast: boolean;
+  isDarkMode: boolean;
+  theme: ReturnType<typeof useTheme>['theme'];
+  onPress: (result: NovelSearchResult) => void;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${result.title}${
+        result.author ? `，作者 ${result.author}` : ''
+      }，来源 ${result.sourceName}，${
+        existing
+          ? '已在书架，打开详情'
+          : browserImport
+          ? '打开网页加入书架'
+          : '加入书架'
+      }`}
+      accessibilityState={{
+        disabled: resultDisabled,
+        busy: addingThisResult,
+      }}
+      disabled={resultDisabled}
+      onPress={() => onPress(result)}
+      style={({ pressed }) => [
+        styles.resultRow,
+        {
+          backgroundColor: pressed
+            ? isDarkMode
+              ? 'rgba(255,255,255,0.06)'
+              : 'rgba(0,0,0,0.035)'
+            : theme.colors.surface,
+          borderBottomColor: theme.colors.border,
+          borderBottomWidth: isLast ? 0 : StyleSheet.hairlineWidth,
+        },
+        isFirst && styles.resultRowFirst,
+        isLast && styles.resultRowLast,
+        resultDisabled && !addingThisResult && styles.disabledControl,
+      ]}
+    >
+      <Icon
+        name={existing ? 'menu-book' : 'cloud-download'}
+        size={18}
+        color={theme.colors.accentDark}
+      />
+      <View style={{ flex: 1 }}>
+        <Text
+          numberOfLines={2}
+          style={{
+            fontSize: 15,
+            lineHeight: 23,
+            fontWeight: '600',
+            color: theme.colors.text,
+          }}
+        >
+          {result.title}
+        </Text>
+        <Text
+          variant="caption"
+          color="textSecondary"
+          style={{ marginTop: 2 }}
+        >
+          {result.author ? `${result.author} · ` : ''}
+          {result.sourceName}
+        </Text>
+      </View>
+      {addingThisResult ? (
+        <Text variant="caption" color="textSecondary">
+          添加中…
+        </Text>
+      ) : existing ? (
+        <Text style={{ color: theme.colors.accent, fontSize: 11.5 }}>
+          已在书架
+        </Text>
+      ) : (
+        <Text style={{ color: theme.colors.accent, fontSize: 11.5 }}>
+          {browserImport ? '打开网页' : '加入书架'}
+        </Text>
+      )}
+    </Pressable>
+  );
+});
+
 export default function SearchScreen() {
-  const { theme } = useTheme();
+  const { theme, isDarkMode } = useTheme();
   const navigation = useNavigation<NavigationProp>();
   const [query, setQuery] = React.useState('');
   const [history, setHistory] = useAtom(searchHistoryAtom);
   const allBooks = useAllBooks();
+  const onlineBookMap = React.useMemo(() => {
+    const map = new Map<string, Book>();
+    for (const book of allBooks) {
+      if (book.source?.bookUrl) {
+        map.set(onlineBookImportKey(book.source.bookUrl), book);
+      }
+    }
+    return map;
+  }, [allBooks]);
   const addOnlineBook = useAddOnlineBook();
   const [onlineResults, setOnlineResults] = React.useState<NovelSearchResult[]>(
     [],
@@ -128,7 +238,7 @@ export default function SearchScreen() {
     async (url: string) => {
       const requestToken = requestCoordinator.startAdding(url);
       if (requestToken === null) return;
-      const existing = allBooks.find(book => isSameOnlineBook(book, url));
+      const existing = onlineBookMap.get(onlineBookImportKey(url));
       if (existing) {
         if (requestCoordinator.finishAdding(requestToken)) {
           setOnlineState('done');
@@ -160,7 +270,7 @@ export default function SearchScreen() {
         }
       }
     },
-    [addOnlineBook, allBooks, navigation, requestCoordinator],
+    [addOnlineBook, navigation, onlineBookMap, requestCoordinator],
   );
 
   const commitSearch = React.useCallback(
@@ -207,9 +317,7 @@ export default function SearchScreen() {
       // 点击已回传结果会结束本轮搜索，添加失败时保留当前列表，让用户重试或换源。
       setOnlineState('done');
       setAddingError('');
-      const existing = allBooks.find(book =>
-        isSameOnlineBook(book, result.url),
-      );
+      const existing = onlineBookMap.get(onlineBookImportKey(result.url));
       if (existing) {
         if (requestCoordinator.finishAdding(requestToken)) {
           navigation.navigate('BookDetail', { bookId: existing.id });
@@ -243,7 +351,7 @@ export default function SearchScreen() {
         }
       }
     },
-    [addOnlineBook, allBooks, navigation, openBrowser, requestCoordinator],
+    [addOnlineBook, navigation, onlineBookMap, openBrowser, requestCoordinator],
   );
 
   const hasQuery = query.trim().length > 0;
@@ -251,508 +359,496 @@ export default function SearchScreen() {
   const searchDisabled = isSearching || addingUrl !== null || !hasQuery;
   const isImportingLink = isUrl(query) && addingUrl !== null;
 
+  const showResultsList = hasQuery && !isUrl(query);
+  const listResults = showResultsList ? onlineResults : [];
+
+  const renderResultItem = React.useCallback(
+    ({ item: result, index }: { item: NovelSearchResult; index: number }) => {
+      const existing = onlineBookMap.get(onlineBookImportKey(result.url));
+      const addingThisResult = addingUrl === result.url;
+      const browserImport =
+        Platform.OS !== 'web' &&
+        !resolveSource(result.url)?.preferDirectImport;
+      const resultDisabled = addingUrl !== null;
+      return (
+        <View style={styles.resultRowWrap}>
+          <SearchResultRow
+            result={result}
+            existing={existing}
+            addingThisResult={addingThisResult}
+            browserImport={browserImport}
+            resultDisabled={resultDisabled}
+            isFirst={index === 0}
+            isLast={index === listResults.length - 1}
+            isDarkMode={isDarkMode}
+            theme={theme}
+            onPress={onTapOnline}
+          />
+        </View>
+      );
+    },
+    [
+      addingUrl,
+      isDarkMode,
+      listResults.length,
+      onTapOnline,
+      onlineBookMap,
+      theme,
+    ],
+  );
+
   return (
     <View
       style={[styles.container, { backgroundColor: theme.colors.background }]}
     >
-      <ScrollView
+      <View style={styles.heading}>
+        <Text style={[styles.title, { color: theme.colors.text }]}>搜书</Text>
+        <Text variant="caption" color="textSecondary" style={styles.subtitle}>
+          {Platform.OS === 'web'
+            ? '搜书名，或粘贴受支持书源链接'
+            : '按书名或作者查找，找到后加入书架'}
+        </Text>
+      </View>
+
+      <View style={styles.searchRow}>
+        <View
+          style={[
+            styles.searchField,
+            { backgroundColor: theme.colors.surface },
+            theme.shadows.sm,
+          ]}
+        >
+          <Icon name="search" size={18} color={theme.colors.textSecondary} />
+          <TextInput
+            accessibilityLabel="搜索书名、作者或小说网页链接"
+            value={query}
+            onChangeText={handleQueryChange}
+            onSubmitEditing={() => {
+              if (!searchDisabled) commitSearch(query);
+            }}
+            placeholder="书名、作者或小说网页链接"
+            placeholderTextColor={theme.colors.textSecondary}
+            style={[styles.searchInput, { color: theme.colors.text }]}
+            autoCapitalize="none"
+            autoCorrect={false}
+            returnKeyType="search"
+          />
+          {hasQuery ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="清空搜索内容"
+              onPress={() => handleQueryChange('')}
+              style={({ pressed }) => [
+                styles.clearQueryButton,
+                pressed && styles.pressedFade,
+              ]}
+            >
+              <Icon
+                name="close"
+                size={18}
+                color={theme.colors.textSecondary}
+              />
+            </Pressable>
+          ) : null}
+        </View>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={
+            isImportingLink
+              ? '正在导入小说链接'
+              : isSearching
+              ? '正在搜索'
+              : isUrl(query)
+              ? '导入小说网页链接'
+              : '搜索小说'
+          }
+          accessibilityState={{
+            disabled: searchDisabled,
+            busy: isSearching || isImportingLink,
+          }}
+          disabled={searchDisabled}
+          onPress={() => commitSearch(query)}
+          style={({ pressed }) => [
+            styles.searchBtn,
+            {
+              backgroundColor: theme.colors.accentDark,
+              borderColor: theme.colors.accentDark,
+            },
+            searchDisabled && styles.disabledControl,
+            pressed && !searchDisabled && styles.pressedFade,
+          ]}
+        >
+          <Text
+            style={{
+              color: '#fff',
+              fontSize: 14,
+              fontWeight: Platform.select({ ios: '600', android: 'bold' }),
+            }}
+          >
+            {isImportingLink
+              ? '导入中'
+              : isSearching
+              ? '搜索中'
+              : isUrl(query)
+              ? '导入'
+              : '搜索'}
+          </Text>
+        </Pressable>
+      </View>
+
+      <FlatList
+        data={listResults}
+        renderItem={renderResultItem}
+        keyExtractor={item => item.url}
+        initialNumToRender={12}
+        maxToRenderPerBatch={12}
+        windowSize={7}
+        removeClippedSubviews={Platform.OS !== 'web'}
         contentContainerStyle={styles.content}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
         showsVerticalScrollIndicator={false}
-      >
-        <View style={styles.heading}>
-          <Text style={[styles.title, { color: theme.colors.text }]}>搜书</Text>
-          <Text variant="caption" color="textSecondary" style={styles.subtitle}>
-            {Platform.OS === 'web'
-              ? '搜书名，或粘贴受支持书源链接'
-              : '按书名或作者查找，找到后加入书架'}
-          </Text>
-        </View>
-
-        <View style={styles.searchRow}>
-          <View
-            style={[
-              styles.searchField,
-              { backgroundColor: theme.colors.surface },
-              theme.shadows.sm,
-            ]}
-          >
-            <Icon name="search" size={18} color={theme.colors.textSecondary} />
-            <TextInput
-              accessibilityLabel="搜索书名、作者或小说网页链接"
-              value={query}
-              onChangeText={handleQueryChange}
-              onSubmitEditing={() => {
-                if (!searchDisabled) commitSearch(query);
-              }}
-              placeholder="书名、作者或小说网页链接"
-              placeholderTextColor={theme.colors.textSecondary}
-              style={[styles.searchInput, { color: theme.colors.text }]}
-              autoCapitalize="none"
-              autoCorrect={false}
-              returnKeyType="search"
-            />
-            {hasQuery ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="清空搜索内容"
-                onPress={() => handleQueryChange('')}
-                style={styles.clearQueryButton}
-              >
-                <Icon
-                  name="close"
-                  size={18}
-                  color={theme.colors.textSecondary}
-                />
-              </Pressable>
-            ) : null}
-          </View>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={
-              isImportingLink
-                ? '正在导入小说链接'
-                : isSearching
-                ? '正在搜索'
-                : isUrl(query)
-                ? '导入小说网页链接'
-                : '搜索小说'
-            }
-            accessibilityState={{
-              disabled: searchDisabled,
-              busy: isSearching || isImportingLink,
-            }}
-            disabled={searchDisabled}
-            onPress={() => commitSearch(query)}
-            style={[
-              styles.searchBtn,
-              {
-                backgroundColor: theme.colors.accentDark,
-                borderColor: theme.colors.accentDark,
-              },
-              searchDisabled && styles.disabledControl,
-            ]}
-          >
-            <Text
-              style={{
-                color: '#fff',
-                fontSize: 14,
-                fontWeight: Platform.select({ ios: '600', android: 'bold' }),
-              }}
-            >
-              {isImportingLink
-                ? '导入中'
-                : isSearching
-                ? '搜索中'
-                : isUrl(query)
-                ? '导入'
-                : '搜索'}
-            </Text>
-          </Pressable>
-        </View>
-
-        {!hasQuery &&
-          (Platform.OS === 'web' ? (
-            <View
-              accessible
-              accessibilityLabel="链接导入提示：将受支持的小说网页链接粘贴到上方输入框"
-              style={[
-                styles.importCard,
-                {
-                  backgroundColor: theme.colors.surface,
-                  borderColor: theme.colors.border,
-                },
-                theme.shadows.sm,
-              ]}
-            >
-              <View
-                style={[
-                  styles.importIcon,
-                  { backgroundColor: theme.colors.background },
-                ]}
-              >
-                <Icon name="link" size={22} color={theme.colors.accentDark} />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text
+        ListHeaderComponent={
+          <>
+            {!hasQuery &&
+              (Platform.OS === 'web' ? (
+                <View
+                  accessible
+                  accessibilityLabel="链接导入提示：将受支持的小说网页链接粘贴到上方输入框"
                   style={[
-                    styles.importTitle,
-                    { color: theme.colors.accentDark },
+                    styles.importCard,
+                    {
+                      backgroundColor: theme.colors.surface,
+                      borderColor: theme.colors.border,
+                    },
+                    theme.shadows.sm,
                   ]}
                 >
-                  粘贴链接导入
-                </Text>
-                <Text
-                  style={[
-                    styles.importHint,
-                    { color: theme.colors.textSecondary },
-                  ]}
-                >
-                  将支持的小说详情页链接粘贴到上方输入框
-                </Text>
-              </View>
-            </View>
-          ) : (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="打开网站导入"
-              accessibilityHint="打开小说站后可自动识别书名、目录与分页"
-              onPress={() => openBrowser()}
-              style={[
-                styles.importCard,
-                {
-                  backgroundColor: theme.colors.surface,
-                  borderColor: theme.colors.border,
-                },
-                theme.shadows.sm,
-              ]}
-            >
-              <View
-                style={[
-                  styles.importIcon,
-                  { backgroundColor: theme.colors.background },
-                ]}
-              >
-                <Icon
-                  name="language"
-                  size={22}
-                  color={theme.colors.accentDark}
-                />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text
-                  style={[
-                    styles.importTitle,
-                    { color: theme.colors.accentDark },
-                  ]}
-                >
-                  网站导入
-                </Text>
-                <Text
-                  style={[
-                    styles.importHint,
-                    { color: theme.colors.textSecondary },
-                  ]}
-                >
-                  浏览小说目录，识别后加入书架
-                </Text>
-              </View>
-              <Icon
-                name="arrow-forward"
-                size={20}
-                color={theme.colors.accentDark}
-              />
-            </Pressable>
-          ))}
-
-        {hasQuery && isUrl(query) && onlineState === 'error' ? (
-          <View accessibilityLiveRegion="polite" style={styles.linkImportState}>
-            <Text
-              variant="caption"
-              style={[styles.errorText, { color: theme.colors.danger }]}
-            >
-              {onlineError}
-            </Text>
-          </View>
-        ) : null}
-
-        {!hasQuery && (
-          <View style={styles.section}>
-            {history.length > 0 ? (
-              <>
-                <View style={styles.sectionHeading}>
-                  <Text variant="label">最近搜索</Text>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="清空最近搜索"
-                    onPress={() => setHistory([])}
-                    style={styles.clearHistoryButton}
+                  <View
+                    style={[
+                      styles.importIcon,
+                      { backgroundColor: theme.colors.background },
+                    ]}
                   >
-                    <Text variant="caption" color="textSecondary">
-                      清空
-                    </Text>
-                  </Pressable>
-                </View>
-                <View style={styles.chipWrap}>
-                  {history.map(item => (
-                    <Pressable
-                      key={item}
-                      accessibilityRole="button"
-                      accessibilityLabel={`搜索历史：${item}`}
-                      onPress={() => commitSearch(item)}
+                    <Icon
+                      name="link"
+                      size={22}
+                      color={theme.colors.accentDark}
+                    />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text
                       style={[
-                        styles.historyChip,
-                        { backgroundColor: theme.colors.surface },
+                        styles.importTitle,
+                        { color: theme.colors.accentDark },
                       ]}
                     >
-                      <Icon
-                        name="history"
-                        size={14}
-                        color={theme.colors.textSecondary}
-                      />
-                      <Text
-                        numberOfLines={1}
-                        style={{
-                          color: theme.colors.text,
-                          fontSize: 12.5,
-                          maxWidth: 160,
-                        }}
-                      >
-                        {item}
-                      </Text>
-                    </Pressable>
-                  ))}
+                      粘贴链接导入
+                    </Text>
+                    <Text
+                      style={[
+                        styles.importHint,
+                        { color: theme.colors.textSecondary },
+                      ]}
+                    >
+                      将支持的小说详情页链接粘贴到上方输入框
+                    </Text>
+                  </View>
                 </View>
-              </>
-            ) : (
-              <View style={styles.emptyState}>
-                <Icon
-                  name="search"
-                  size={30}
-                  color={theme.colors.textSecondary}
-                />
-                <Text style={[styles.emptyTitle, { color: theme.colors.text }]}>
-                  输入书名，开始找书
-                </Text>
-                <Text
-                  variant="caption"
-                  color="textSecondary"
-                  style={styles.emptyHint}
-                >
-                  搜索结果可直接加入书架。已有小说网址，也可粘贴到上方导入。
-                </Text>
-              </View>
-            )}
-          </View>
-        )}
-
-        {hasQuery && !isUrl(query) && (
-          <View style={styles.section}>
-            <View style={styles.sectionHeading}>
-              <Text variant="label">搜索结果</Text>
-              {onlineResults.length > 0 ? (
-                <Text variant="caption" color="textSecondary">
-                  {onlineResults.length} 本
-                </Text>
-              ) : null}
-            </View>
-            {onlineState === 'idle' && (
-              <Text variant="caption" color="textSecondary">
-                输入完成后点击“搜索”，开始查找小说。
-              </Text>
-            )}
-            {onlineState === 'loading' && (
-              <View accessibilityLiveRegion="polite">
-                <Text variant="caption" color="textSecondary">
-                  {onlineResults.length
-                    ? `已找到 ${onlineResults.length} 本，正在继续搜索…`
-                    : `正在搜索「${query.trim()}」…`}
-                </Text>
-              </View>
-            )}
-            {onlineState === 'error' && (
-              <View accessibilityLiveRegion="polite">
-                <Text
-                  variant="caption"
-                  style={[styles.errorText, { color: theme.colors.danger }]}
-                >
-                  {onlineError || '搜索失败，请检查网络后重试'}
-                </Text>
+              ) : (
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel="重新搜索小说"
-                  onPress={() => commitSearch(query)}
-                  style={styles.fallbackLink}
+                  accessibilityLabel="打开网站导入"
+                  accessibilityHint="打开小说站后可自动识别书名、目录与分页"
+                  onPress={() => openBrowser()}
+                  style={({ pressed }) => [
+                    styles.importCard,
+                    {
+                      backgroundColor: theme.colors.surface,
+                      borderColor: theme.colors.border,
+                    },
+                    theme.shadows.sm,
+                    pressed && styles.pressedFade,
+                  ]}
                 >
-                  <Icon name="refresh" size={15} color={theme.colors.accent} />
-                  <Text
+                  <View
                     style={[
-                      styles.fallbackText,
-                      { color: theme.colors.accent },
+                      styles.importIcon,
+                      { backgroundColor: theme.colors.background },
                     ]}
                   >
-                    重试搜索
-                  </Text>
+                    <Icon
+                      name="language"
+                      size={22}
+                      color={theme.colors.accentDark}
+                    />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text
+                      style={[
+                        styles.importTitle,
+                        { color: theme.colors.accentDark },
+                      ]}
+                    >
+                      网站导入
+                    </Text>
+                    <Text
+                      style={[
+                        styles.importHint,
+                        { color: theme.colors.textSecondary },
+                      ]}
+                    >
+                      浏览小说目录，识别后加入书架
+                    </Text>
+                  </View>
+                  <Icon
+                    name="arrow-forward"
+                    size={20}
+                    color={theme.colors.accentDark}
+                  />
                 </Pressable>
-                {Platform.OS === 'web' ? (
-                  <Text
-                    style={[
-                      styles.fallbackText,
-                      { color: theme.colors.accent },
-                    ]}
-                  >
-                    可粘贴受支持的书源链接直接导入
-                  </Text>
-                ) : (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="搜索失败，改用网站导入"
-                    onPress={() => openBrowser()}
-                    style={styles.fallbackLink}
-                  >
-                    <Icon
-                      name="language"
-                      size={15}
-                      color={theme.colors.accent}
-                    />
-                    <Text
-                      style={[
-                        styles.fallbackText,
-                        { color: theme.colors.accent },
-                      ]}
-                    >
-                      改用网站导入
-                    </Text>
-                  </Pressable>
-                )}
-              </View>
-            )}
-            {onlineState === 'empty' && (
-              <View>
-                <Text variant="caption" color="textSecondary">
-                  当前书源没有找到匹配书籍，可试试完整书名或作者名。
-                </Text>
-                {Platform.OS === 'web' ? (
-                  <Text
-                    style={[
-                      styles.fallbackText,
-                      { color: theme.colors.accent },
-                    ]}
-                  >
-                    也可粘贴受支持的书源链接直接导入
-                  </Text>
-                ) : (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="没有搜索结果，改用网站导入"
-                    onPress={() => openBrowser()}
-                    style={styles.fallbackLink}
-                  >
-                    <Icon
-                      name="language"
-                      size={15}
-                      color={theme.colors.accent}
-                    />
-                    <Text
-                      style={[
-                        styles.fallbackText,
-                        { color: theme.colors.accent },
-                      ]}
-                    >
-                      换网站导入试试
-                    </Text>
-                  </Pressable>
-                )}
-              </View>
-            )}
-            {addingError ? (
-              <View accessibilityLiveRegion="polite" style={styles.addingError}>
+              ))}
+
+            {hasQuery && isUrl(query) && onlineState === 'error' ? (
+              <View
+                accessibilityLiveRegion="polite"
+                style={styles.linkImportState}
+              >
                 <Text
                   variant="caption"
                   style={[styles.errorText, { color: theme.colors.danger }]}
                 >
-                  {addingError}，可重试或选择其他书源。
+                  {onlineError}
                 </Text>
               </View>
             ) : null}
-            {onlineResults.length > 0 && (
-              <View
-                style={[
-                  styles.resultList,
-                  { backgroundColor: theme.colors.surface },
-                  theme.shadows.sm,
-                ]}
-              >
-                {onlineResults.map(result => {
-                  const existing = allBooks.find(book =>
-                    isSameOnlineBook(book, result.url),
-                  );
-                  const addingThisResult = addingUrl === result.url;
-                  const browserImport =
-                    Platform.OS !== 'web' &&
-                    !resolveSource(result.url)?.preferDirectImport;
-                  const resultDisabled = addingUrl !== null;
-                  return (
+
+            {!hasQuery && (
+              <View style={styles.section}>
+                {history.length > 0 ? (
+                  <>
+                    <View style={styles.sectionHeading}>
+                      <Text variant="label">最近搜索</Text>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="清空最近搜索"
+                        onPress={() => setHistory([])}
+                        style={({ pressed }) => [
+                          styles.clearHistoryButton,
+                          pressed && styles.pressedFade,
+                        ]}
+                      >
+                        <Text variant="caption" color="textSecondary">
+                          清空
+                        </Text>
+                      </Pressable>
+                    </View>
+                    <View style={styles.chipWrap}>
+                      {history.map(item => (
+                        <Pressable
+                          key={item}
+                          accessibilityRole="button"
+                          accessibilityLabel={`搜索历史：${item}`}
+                          onPress={() => commitSearch(item)}
+                          style={({ pressed }) => [
+                            styles.historyChip,
+                            { backgroundColor: theme.colors.surface },
+                            pressed && styles.pressedFade,
+                          ]}
+                        >
+                          <Icon
+                            name="history"
+                            size={14}
+                            color={theme.colors.textSecondary}
+                          />
+                          <Text
+                            numberOfLines={1}
+                            style={{
+                              color: theme.colors.text,
+                              fontSize: 12.5,
+                              maxWidth: 160,
+                            }}
+                          >
+                            {item}
+                          </Text>
+                        </Pressable>
+                      ))}
+                    </View>
+                  </>
+                ) : (
+                  <View style={styles.emptyState}>
+                    <Icon
+                      name="search"
+                      size={30}
+                      color={theme.colors.textSecondary}
+                    />
+                    <Text
+                      style={[styles.emptyTitle, { color: theme.colors.text }]}
+                    >
+                      输入书名，开始找书
+                    </Text>
+                    <Text
+                      variant="caption"
+                      color="textSecondary"
+                      style={styles.emptyHint}
+                    >
+                      搜索结果可直接加入书架。已有小说网址，也可粘贴到上方导入。
+                    </Text>
+                  </View>
+                )}
+              </View>
+            )}
+
+            {showResultsList && (
+              <View style={styles.section}>
+                <View style={styles.sectionHeading}>
+                  <Text variant="label">搜索结果</Text>
+                  {onlineResults.length > 0 ? (
+                    <Text variant="caption" color="textSecondary">
+                      {onlineResults.length} 本
+                    </Text>
+                  ) : null}
+                </View>
+                {onlineState === 'idle' && (
+                  <Text variant="caption" color="textSecondary">
+                    输入完成后点击“搜索”，开始查找小说。
+                  </Text>
+                )}
+                {onlineState === 'loading' && (
+                  <View accessibilityLiveRegion="polite">
+                    <Text variant="caption" color="textSecondary">
+                      {onlineResults.length
+                        ? `已找到 ${onlineResults.length} 本，正在继续搜索…`
+                        : `正在搜索「${query.trim()}」…`}
+                    </Text>
+                  </View>
+                )}
+                {onlineState === 'error' && (
+                  <View accessibilityLiveRegion="polite">
+                    <Text
+                      variant="caption"
+                      style={[styles.errorText, { color: theme.colors.danger }]}
+                    >
+                      {onlineError || '搜索失败，请检查网络后重试'}
+                    </Text>
                     <Pressable
-                      key={result.url}
                       accessibilityRole="button"
-                      accessibilityLabel={`${result.title}${
-                        result.author ? `，作者 ${result.author}` : ''
-                      }，来源 ${result.sourceName}，${
-                        existing
-                          ? '已在书架，打开详情'
-                          : browserImport
-                          ? '打开网页加入书架'
-                          : '加入书架'
-                      }`}
-                      accessibilityState={{
-                        disabled: resultDisabled,
-                        busy: addingThisResult,
-                      }}
-                      disabled={resultDisabled}
-                      onPress={() => onTapOnline(result)}
-                      style={[
-                        styles.resultRow,
-                        {
-                          borderBottomColor: theme.colors.border,
-                        },
-                        resultDisabled &&
-                          !addingThisResult &&
-                          styles.disabledControl,
+                      accessibilityLabel="重新搜索小说"
+                      onPress={() => commitSearch(query)}
+                      style={({ pressed }) => [
+                        styles.fallbackLink,
+                        pressed && styles.pressedFade,
                       ]}
                     >
                       <Icon
-                        name={existing ? 'menu-book' : 'cloud-download'}
-                        size={18}
-                        color={theme.colors.accentDark}
+                        name="refresh"
+                        size={15}
+                        color={theme.colors.accent}
                       />
-                      <View style={{ flex: 1 }}>
-                        <Text
-                          numberOfLines={2}
-                          style={{
-                            fontSize: 15,
-                            lineHeight: 23,
-                            fontWeight: '600',
-                            color: theme.colors.text,
-                          }}
-                        >
-                          {result.title}
-                        </Text>
-                        <Text
-                          variant="caption"
-                          color="textSecondary"
-                          style={{ marginTop: 2 }}
-                        >
-                          {result.author ? `${result.author} · ` : ''}
-                          {result.sourceName}
-                        </Text>
-                      </View>
-                      {addingThisResult ? (
-                        <Text variant="caption" color="textSecondary">
-                          添加中…
-                        </Text>
-                      ) : existing ? (
-                        <Text
-                          style={{ color: theme.colors.accent, fontSize: 11.5 }}
-                        >
-                          已在书架
-                        </Text>
-                      ) : (
-                        <Text
-                          style={{ color: theme.colors.accent, fontSize: 11.5 }}
-                        >
-                          {browserImport ? '打开网页' : '加入书架'}
-                        </Text>
-                      )}
+                      <Text
+                        style={[
+                          styles.fallbackText,
+                          { color: theme.colors.accent },
+                        ]}
+                      >
+                        重试搜索
+                      </Text>
                     </Pressable>
-                  );
-                })}
+                    {Platform.OS === 'web' ? (
+                      <Text
+                        style={[
+                          styles.fallbackText,
+                          { color: theme.colors.accent },
+                        ]}
+                      >
+                        可粘贴受支持的书源链接直接导入
+                      </Text>
+                    ) : (
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="搜索失败，改用网站导入"
+                        onPress={() => openBrowser()}
+                        style={({ pressed }) => [
+                          styles.fallbackLink,
+                          pressed && styles.pressedFade,
+                        ]}
+                      >
+                        <Icon
+                          name="language"
+                          size={15}
+                          color={theme.colors.accent}
+                        />
+                        <Text
+                          style={[
+                            styles.fallbackText,
+                            { color: theme.colors.accent },
+                          ]}
+                        >
+                          改用网站导入
+                        </Text>
+                      </Pressable>
+                    )}
+                  </View>
+                )}
+                {onlineState === 'empty' && (
+                  <View>
+                    <Text variant="caption" color="textSecondary">
+                      当前书源没有找到匹配书籍，可试试完整书名或作者名。
+                    </Text>
+                    {Platform.OS === 'web' ? (
+                      <Text
+                        style={[
+                          styles.fallbackText,
+                          { color: theme.colors.accent },
+                        ]}
+                      >
+                        也可粘贴受支持的书源链接直接导入
+                      </Text>
+                    ) : (
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="没有搜索结果，改用网站导入"
+                        onPress={() => openBrowser()}
+                        style={({ pressed }) => [
+                          styles.fallbackLink,
+                          pressed && styles.pressedFade,
+                        ]}
+                      >
+                        <Icon
+                          name="language"
+                          size={15}
+                          color={theme.colors.accent}
+                        />
+                        <Text
+                          style={[
+                            styles.fallbackText,
+                            { color: theme.colors.accent },
+                          ]}
+                        >
+                          换网站导入试试
+                        </Text>
+                      </Pressable>
+                    )}
+                  </View>
+                )}
+                {addingError ? (
+                  <View
+                    accessibilityLiveRegion="polite"
+                    style={styles.addingError}
+                  >
+                    <Text
+                      variant="caption"
+                      style={[styles.errorText, { color: theme.colors.danger }]}
+                    >
+                      {addingError}，可重试或选择其他书源。
+                    </Text>
+                  </View>
+                ) : null}
               </View>
             )}
-          </View>
-        )}
-      </ScrollView>
+          </>
+        }
+      />
     </View>
   );
 }
@@ -773,6 +869,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 10,
     paddingHorizontal: 20,
+    paddingBottom: 6,
   },
   searchField: {
     flex: 1,
@@ -858,14 +955,22 @@ const styles = StyleSheet.create({
   errorText: { lineHeight: 18 },
   addingError: { marginBottom: 12 },
   disabledControl: { opacity: 0.55 },
-  resultList: { borderRadius: 10, overflow: 'hidden' },
+  pressedFade: { opacity: 0.72 },
+  resultRowWrap: { paddingHorizontal: 20 },
   resultRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
     paddingVertical: 13,
     paddingHorizontal: 14,
-    borderBottomWidth: 1,
+  },
+  resultRowFirst: {
+    borderTopLeftRadius: 10,
+    borderTopRightRadius: 10,
+  },
+  resultRowLast: {
+    borderBottomLeftRadius: 10,
+    borderBottomRightRadius: 10,
   },
   fallbackLink: {
     flexDirection: 'row',
